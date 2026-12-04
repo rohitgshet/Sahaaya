@@ -1,8 +1,8 @@
 /**
- * Hand-written Promise-based IndexedDB wrapper for SAHAAYA.
+ * Hand-written Promise-based IndexedDB wrapper for SAHAAYA (scoped per signed-in user).
  */
 
-const DB_NAME = "sahaaya_db";
+const DB_PREFIX = "sahaaya_db_";
 const DB_VERSION = 1;
 
 export const ENTITY_STORES = [
@@ -14,17 +14,39 @@ export const ENTITY_STORES = [
   "education_activities",
 ];
 
+let currentUserId = "anon";
 let dbPromise = null;
 
 /**
- * Open (or return cached) IndexedDB connection.
+ * Scope IndexedDB to the active user ID so different users on the same device
+ * never see each other's local records.
+ * @param {string} userId
+ */
+export function setActiveDbUser(userId) {
+  const next = userId || "anon";
+  if (next !== currentUserId) {
+    currentUserId = next;
+    resetDBConnection();
+  }
+}
+
+export function resetDBConnection() {
+  if (dbPromise) {
+    dbPromise.then((db) => db.close()).catch(() => {});
+    dbPromise = null;
+  }
+}
+
+/**
+ * Open (or return cached) IndexedDB connection for the active user.
  * @returns {Promise<IDBDatabase>}
  */
 export function openDB() {
   if (dbPromise) return dbPromise;
 
+  const dbName = `${DB_PREFIX}${currentUserId}`;
   dbPromise = new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    const request = indexedDB.open(dbName, DB_VERSION);
 
     request.onupgradeneeded = (event) => {
       const db = event.target.result;
@@ -101,7 +123,6 @@ export function reqToPromise(req) {
 
 /**
  * Run a callback inside an IndexedDB transaction across one or more stores.
- * Resolves when the transaction completes.
  * @param {string|string[]} storeNames
  * @param {"readonly"|"readwrite"} mode
  * @param {(stores: Record<string, IDBObjectStore>, tx: IDBTransaction) => any} callback
@@ -137,35 +158,18 @@ export async function withTransaction(storeNames, mode, callback) {
   });
 }
 
-/**
- * Get all records from a store.
- * @param {string} storeName
- * @returns {Promise<any[]>}
- */
 export async function getAll(storeName) {
   const db = await openDB();
   const tx = db.transaction(storeName, "readonly");
   return reqToPromise(tx.objectStore(storeName).getAll());
 }
 
-/**
- * Get a single record by key.
- * @param {string} storeName
- * @param {string} key
- * @returns {Promise<any|undefined>}
- */
 export async function get(storeName, key) {
   const db = await openDB();
   const tx = db.transaction(storeName, "readonly");
   return reqToPromise(tx.objectStore(storeName).get(key));
 }
 
-/**
- * Put a single record into a store.
- * @param {string} storeName
- * @param {any} value
- * @returns {Promise<IDBValidKey>}
- */
 export async function put(storeName, value) {
   const db = await openDB();
   const tx = db.transaction(storeName, "readwrite");
@@ -176,13 +180,16 @@ export async function put(storeName, value) {
   });
 }
 
-/**
- * Query records using an index exact match.
- * @param {string} storeName
- * @param {string} indexName
- * @param {IDBValidKey} value
- * @returns {Promise<any[]>}
- */
+export async function remove(storeName, key) {
+  const db = await openDB();
+  const tx = db.transaction(storeName, "readwrite");
+  tx.objectStore(storeName).delete(key);
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error("IndexedDB delete failed"));
+  });
+}
+
 export async function queryByIndex(storeName, indexName, value) {
   const db = await openDB();
   const tx = db.transaction(storeName, "readonly");

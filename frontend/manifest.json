@@ -1,0 +1,20 @@
+{
+  "name": "SAHAAYA — Community Health Field Companion",
+  "short_name": "SAHAAYA",
+  "start_url": "/index.html",
+  "display": "standalone",
+  "background_color": "#F1F5F9",
+  "theme_color": "#0F766E",
+  "icons": [
+    {
+      "src": "/icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml"
+    }
+  ]
+}
