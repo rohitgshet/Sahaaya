@@ -95,6 +95,11 @@ export async function handleRouteChange() {
     if (typeof cleanup === "function") {
       activeHandlerCleanup = cleanup;
     }
+    const heading = document.querySelector("#main-content h2.page-title");
+    if (heading && typeof heading.focus === "function") {
+      heading.setAttribute("tabindex", "-1");
+      heading.focus({ preventScroll: true });
+    }
   }
 }
 

@@ -275,6 +275,19 @@ export async function renderPatientDetail({ params }) {
             "button",
             {
               type: "button",
+              className: "btn btn-accent btn-sm",
+              onClick: () =>
+                navigate(
+                  `#/issues/new?household_id=${patient.household_id}&patient_id=${patient.id}`
+                ),
+            },
+            icon("alert", 16),
+            "Report an issue"
+          ),
+          el(
+            "button",
+            {
+              type: "button",
               className: "btn btn-secondary btn-sm",
               onClick: () => navigate(`#/patients/${patient.id}/edit`),
             },

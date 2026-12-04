@@ -9,43 +9,31 @@ import {
   subscribeSyncState,
   syncNow,
 } from "./sync.js";
-import { emptyState, loadingState, showToast } from "./ui.js";
-import { el } from "./utils.js";
+import { loadingState, showToast } from "./ui.js";
 import { renderDashboard } from "./views/dashboard.js";
+import { renderEducationForm, renderEducationList } from "./views/education.js";
 import { renderFollowUpForm, renderFollowUpsList } from "./views/followups.js";
 import {
   renderHouseholdDetail,
   renderHouseholdForm,
   renderHouseholdsList,
 } from "./views/households.js";
+import { renderIssueDetail, renderIssueForm, renderIssuesList } from "./views/issues.js";
 import { renderLogin } from "./views/login.js";
 import {
   renderPatientDetail,
   renderPatientForm,
   renderPatientsList,
 } from "./views/patients.js";
-import { renderSettings } from "./views/settings.js";
+import { renderPrivacy } from "./views/privacy.js";
+import { renderReferralForm, renderReferralsList } from "./views/referrals.js";
+import { renderReports } from "./views/reports.js";
+import { applyAccessibilityPrefs, renderSettings } from "./views/settings.js";
 import {
   renderVisitDetail,
   renderVisitForm,
   renderVisitsList,
 } from "./views/visits.js";
-
-function renderComingSoon(title) {
-  const container = document.getElementById("main-content");
-  container.replaceChildren(
-    el(
-      "div",
-      { className: "stack" },
-      el("div", { className: "page-header" }, el("h2", { className: "page-title" }, title)),
-      emptyState(
-        "Coming in the next phase",
-        `${title} will be enabled in Phase 3 after offline sync is verified.`,
-        { label: "Back to dashboard", onClick: () => navigate("#/dashboard") }
-      )
-    )
-  );
-}
 
 function updateHeaderBadge(state) {
   const badge = document.getElementById("connection-badge");
@@ -112,14 +100,24 @@ window.addEventListener("unhandledrejection", (event) => {
   showToast("An unexpected error occurred. Please try again.", "error");
 });
 
-// Routes
+// Separate User & Admin login routes
 addRoute("/login", () =>
   renderLogin({
+    isAdmin: false,
     onSignedIn: async () => {
       await syncNow({ manual: false });
     },
   })
 );
+addRoute("/admin-login", () =>
+  renderLogin({
+    isAdmin: true,
+    onSignedIn: async () => {
+      await syncNow({ manual: false });
+    },
+  })
+);
+
 addRoute("/dashboard", requireSession(renderDashboard));
 
 addRoute("/households", requireSession(renderHouseholdsList));
@@ -140,19 +138,25 @@ addRoute("/followups", requireSession(renderFollowUpsList));
 addRoute("/followups/new", requireSession(renderFollowUpForm));
 addRoute("/followups/:id/edit", requireSession(renderFollowUpForm));
 
-addRoute("/settings", requireSession(renderSettings));
+addRoute("/issues", requireSession(renderIssuesList));
+addRoute("/issues/new", requireSession(renderIssueForm));
+addRoute("/issues/:id", requireSession(renderIssueDetail));
 
-// Phase 3 placeholder routes
-addRoute("/referrals", requireSession(() => renderComingSoon("Referrals")));
-addRoute("/education", requireSession(() => renderComingSoon("Education")));
-addRoute("/reports", requireSession(() => renderComingSoon("Reports")));
+addRoute("/referrals", requireSession(renderReferralsList));
+addRoute("/referrals/new", requireSession(renderReferralForm));
+addRoute("/referrals/:id/edit", requireSession(renderReferralForm));
+
+addRoute("/education", requireSession(renderEducationList));
+addRoute("/education/new", requireSession(renderEducationForm));
+
+addRoute("/reports", requireSession(renderReports));
+addRoute("/settings", requireSession(renderSettings));
+addRoute("/privacy", requireSession(renderPrivacy));
 
 async function registerSW() {
   if (!("serviceWorker" in navigator)) return;
   try {
-    const reg = await navigator.serviceWorker.register("/service-worker.js", {
-      scope: "/",
-    });
+    const reg = await navigator.serviceWorker.register("/service-worker.js", { scope: "/" });
     reg.addEventListener("updatefound", () => {
       const installing = reg.installing;
       if (!installing) return;
@@ -167,7 +171,37 @@ async function registerSW() {
   }
 }
 
+function setupMoreSheet() {
+  const moreBtn = document.getElementById("more-nav-btn");
+  const sheet = document.getElementById("more-sheet");
+  if (!moreBtn || !sheet) return;
+
+  const closeSheet = () => {
+    sheet.hidden = true;
+    moreBtn.setAttribute("aria-expanded", "false");
+  };
+
+  moreBtn.addEventListener("click", () => {
+    const isHidden = sheet.hidden;
+    sheet.hidden = !isHidden;
+    moreBtn.setAttribute("aria-expanded", isHidden ? "true" : "false");
+  });
+
+  sheet.addEventListener("click", (e) => {
+    if (e.target.closest("a")) closeSheet();
+  });
+
+  window.addEventListener("hashchange", closeSheet);
+}
+
 async function boot() {
+  applyAccessibilityPrefs();
+  setupMoreSheet();
+
+  if (navigator.storage?.persist) {
+    navigator.storage.persist().catch(() => {});
+  }
+
   const container = document.getElementById("main-content");
   if (container) {
     container.replaceChildren(loadingState("Starting SAHAAYA…"));
@@ -199,7 +233,6 @@ async function boot() {
   await registerSW();
   await startRouter();
 
-  // Offline launch with stored session opens straight into app; sync runs in background
   if (session) {
     startSyncLoop();
   }

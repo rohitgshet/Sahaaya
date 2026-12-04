@@ -1,4 +1,4 @@
-import { createRecord, getActive, listActive } from "../repo.js";
+import { createVisitWithEducation, getActive, listActive } from "../repo.js";
 import { navigate } from "../router.js";
 import {
   confirmDialog,
@@ -27,13 +27,11 @@ const PURPOSE_OPTIONS = [
 ];
 
 const EDUCATION_TOPICS = [
-  "Hand hygiene",
-  "Clean drinking water",
-  "Balanced diet",
-  "Iron-rich foods",
-  "Immunization schedule",
-  "Hydration",
-  "Mosquito prevention",
+  "hygiene",
+  "nutrition",
+  "maternal health",
+  "preventive care",
+  "other",
 ];
 
 export async function renderVisitsList() {
@@ -480,7 +478,7 @@ export async function renderVisitForm({ query }) {
             return;
           }
 
-          const created = await createRecord("visits", {
+          const created = await createVisitWithEducation({
             household_id: state.household_id,
             patient_id: state.patient_id || null,
             visit_date: state.visit_date,

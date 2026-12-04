@@ -249,6 +249,16 @@ export async function renderHouseholdDetail({ params }) {
             "button",
             {
               type: "button",
+              className: "btn btn-accent btn-sm",
+              onClick: () => navigate(`#/issues/new?household_id=${household.id}`),
+            },
+            icon("alert", 16),
+            "Report an issue"
+          ),
+          el(
+            "button",
+            {
+              type: "button",
               className: "btn btn-secondary btn-sm",
               onClick: () => navigate(`#/households/${household.id}/edit`),
             },

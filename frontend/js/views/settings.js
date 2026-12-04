@@ -4,6 +4,7 @@ import {
   maskEmail,
   seedDemoData,
 } from "../api.js";
+import { clearCurrentUserDB } from "../db.js";
 import { navigate } from "../router.js";
 import { getOutboxCount, listActive } from "../repo.js";
 import {
@@ -12,8 +13,18 @@ import {
   retryFailedOutbox,
   syncNow,
 } from "../sync.js";
-import { confirmDialog, emptyState, icon, loadingState, showToast } from "../ui.js";
+import { confirmDialog, icon, loadingState, showToast } from "../ui.js";
 import { el } from "../utils.js";
+
+const PREF_TEXT_SIZE = "sahaaya_text_size";
+const PREF_CONTRAST = "sahaaya_high_contrast";
+
+export function applyAccessibilityPrefs() {
+  const size = localStorage.getItem(PREF_TEXT_SIZE) || "100";
+  const hc = localStorage.getItem(PREF_CONTRAST) === "1";
+  document.documentElement.style.fontSize = `${size}%`;
+  document.body.classList.toggle("high-contrast", hc);
+}
 
 export async function renderSettings() {
   const container = document.getElementById("main-content");
@@ -27,139 +38,77 @@ export async function renderSettings() {
   ]);
   const syncState = getSyncState();
 
+  let storageText = "Unavailable";
+  let persistedText = "Unknown";
+  if (navigator.storage?.estimate) {
+    try {
+      const est = await navigator.storage.estimate();
+      const usedKb = Math.round((est.usage || 0) / 1024);
+      const quotaMb = Math.round((est.quota || 0) / (1024 * 1024));
+      storageText = `${usedKb} KB used of ~${quotaMb} MB`;
+    } catch (_) {}
+  }
+  if (navigator.storage?.persisted) {
+    try {
+      const isPersisted = await navigator.storage.persisted();
+      persistedText = isPersisted ? "Persistent" : "Best-effort";
+    } catch (_) {}
+  }
+
+  const currentSize = localStorage.getItem(PREF_TEXT_SIZE) || "100";
+  const currentContrast = localStorage.getItem(PREF_CONTRAST) === "1";
+
   const handleLogout = async () => {
     const pending = await getOutboxCount();
     if (pending > 0) {
       const syncFirst = await confirmDialog({
         title: "Unsynced changes pending",
-        message: `You have ${pending} pending change(s) not yet synced. Would you like to sync before signing out?`,
+        message: `You have ${pending} pending change(s). Sync before signing out?`,
         confirmLabel: "Sync now & Sign out",
       });
       if (syncFirst) {
         await syncNow({ manual: true });
-        const remaining = await getOutboxCount();
-        if (remaining > 0) {
-          const force = await confirmDialog({
-            title: "Sync incomplete",
-            message: `${remaining} change(s) are still pending. Signing out will keep them in this user's local storage until you sign back in.`,
-            confirmLabel: "Sign out anyway",
-            danger: true,
-          });
-          if (!force) return;
-        }
-      } else {
-        const confirmOut = await confirmDialog({
-          title: "Sign out without syncing?",
-          message:
-            "Your unsynced changes will stay stored locally for this account until you sign in again.",
+      }
+      const remaining = await getOutboxCount();
+      if (remaining > 0) {
+        const force = await confirmDialog({
+          title: "Sign out with pending items?",
+          message: `${remaining} change(s) remain local to this account until you sign back in.`,
           confirmLabel: "Sign out",
           danger: true,
         });
-        if (!confirmOut) return;
+        if (!force) return;
       }
     }
-
     await logoutSession();
     showToast("Signed out.", "info");
     navigate("#/login");
   };
 
-  const syncIssuesSection = el(
-    "section",
-    { className: "card stack", id: "sync-issues-panel" },
-    el(
-      "div",
-      { className: "page-header" },
-      el("h3", { className: "section-title" }, `Sync issues (${failedItems.length})`),
-      failedItems.length > 0
-        ? el(
-            "button",
-            {
-              type: "button",
-              className: "btn btn-primary btn-sm",
-              onClick: async () => {
-                await retryFailedOutbox();
-                renderSettings();
-              },
-            },
-            "Retry all"
-          )
-        : null
-    ),
-    failedItems.length === 0
-      ? el("p", { className: "state-text" }, "No failed sync items.")
-      : el(
-          "div",
-          { className: "list-stack" },
-          ...failedItems.map((item) =>
-            el(
-              "div",
-              { className: "list-item" },
-              el(
-                "div",
-                { className: "list-item-main" },
-                el(
-                  "h4",
-                  { className: "list-item-title" },
-                  `${item.entity} · ${item.operation}`
-                ),
-                el(
-                  "p",
-                  { className: "list-item-meta" },
-                  `Reason: ${item.last_error || "Unknown error"} · Attempts: ${item.attempts || 0}`
-                )
-              ),
-              el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-secondary btn-sm",
-                  onClick: async () => {
-                    await retryFailedOutbox();
-                    renderSettings();
-                  },
-                },
-                "Retry"
-              )
-            )
-          )
-        )
-  );
-
-  const privacySection = el(
-    "section",
-    { className: "card stack", id: "privacy-section" },
-    el("h3", { className: "section-title" }, "Privacy & Security"),
-    el(
-      "ul",
-      { className: "privacy-list" },
-      el(
-        "li",
-        {},
-        "Your email address is stored in the backend users table for passwordless 6-digit code sign-in."
-      ),
-      el(
-        "li",
-        {},
-        "The SMTP provider sees your email address and the 6-digit login code. Patient or household data is never sent by email."
-      ),
-      el(
-        "li",
-        {},
-        "Local IndexedDB storage in the browser is unencrypted at rest on the device, scoped per signed-in user."
-      ),
-      el(
-        "li",
-        {},
-        "Sessions use bearer tokens stored in localStorage; XSS risk is mitigated by strict CSP (default-src 'self') and escaped DOM rendering."
-      ),
-      el(
-        "li",
-        {},
-        "Production deployment would additionally require device-level encryption, MFA/device binding, audit logs, and patient consent records."
-      )
-    )
-  );
+  const handleClearLocal = async () => {
+    const pending = await getOutboxCount();
+    if (pending > 0) {
+      const goReports = await confirmDialog({
+        title: "Unsynced changes exist!",
+        message: `${pending} item(s) have NOT synced yet. Export your data from Reports before clearing, or cancel to keep them.`,
+        confirmLabel: "Go to Reports (Export CSV)",
+      });
+      if (goReports) {
+        navigate("#/reports");
+      }
+      return;
+    }
+    const ok = await confirmDialog({
+      title: "Clear local browser data?",
+      message: "This removes locally cached records for your account on this browser. Synced server data is unaffected.",
+      confirmLabel: "Clear local data",
+      danger: true,
+    });
+    if (!ok) return;
+    await clearCurrentUserDB();
+    showToast("Local data cleared.", "success");
+    navigate("#/dashboard");
+  };
 
   container.replaceChildren(
     el(
@@ -168,7 +117,12 @@ export async function renderSettings() {
       el(
         "div",
         { className: "page-header" },
-        el("h2", { className: "page-title" }, "Settings & Sync")
+        el("h2", { className: "page-title", tabindex: "-1" }, "Settings & Sync"),
+        el(
+          "button",
+          { type: "button", className: "btn btn-secondary btn-sm", onClick: () => navigate("#/privacy") },
+          "Privacy & Disclaimers"
+        )
       ),
 
       el(
@@ -178,25 +132,20 @@ export async function renderSettings() {
         el(
           "p",
           { className: "list-item-meta" },
-          `Signed in as: ${session ? maskEmail(session.email) : "Not signed in"}`
+          `Signed in as: ${session ? `${maskEmail(session.email)} (${session.role || "user"})` : "Not signed in"}`
         ),
         el(
           "p",
           { className: "list-item-meta" },
-          `Sync status: ${syncState.mode} · Pending outbox: ${outboxCount}${
-            syncState.lastSyncedAt
-              ? ` · Last synced: ${new Date(syncState.lastSyncedAt).toLocaleTimeString()}`
-              : ""
+          `Status: ${syncState.mode} · Pending queue: ${outboxCount}${
+            syncState.lastSyncedAt ? ` · Last synced: ${new Date(syncState.lastSyncedAt).toLocaleTimeString()}` : ""
           }`
         ),
-        syncState.lastError
-          ? el(
-              "div",
-              { className: "alert-box alert-warning" },
-              icon("alert", 18),
-              el("span", {}, syncState.lastError)
-            )
-          : null,
+        el(
+          "p",
+          { className: "list-item-meta" },
+          `Device storage: ${storageText} (${persistedText})`
+        ),
         el(
           "div",
           { className: "row-wrap" },
@@ -212,7 +161,7 @@ export async function renderSettings() {
             },
             "Sync now"
           ),
-          households.length === 0 && session
+          households.length === 0 && session && session.token !== "local-offline-token"
             ? el(
                 "button",
                 {
@@ -232,30 +181,113 @@ export async function renderSettings() {
                 "Load demo data"
               )
             : null,
+          el(
+            "button",
+            { type: "button", className: "btn btn-secondary", onClick: handleClearLocal },
+            "Clear local data"
+          ),
           session
+            ? el(
+                "button",
+                { type: "button", className: "btn btn-danger", onClick: handleLogout },
+                "Sign out"
+              )
+            : null
+        )
+      ),
+
+      el(
+        "section",
+        { className: "card stack" },
+        el("h3", { className: "section-title" }, "Accessibility Preferences"),
+        el(
+          "div",
+          { className: "row-wrap" },
+          el("span", { className: "form-label" }, "Text size:"),
+          ...["100", "125", "150"].map((sz) =>
+            el(
+              "button",
+              {
+                type: "button",
+                className: `chip${currentSize === sz ? " is-selected" : ""}`,
+                onClick: () => {
+                  localStorage.setItem(PREF_TEXT_SIZE, sz);
+                  applyAccessibilityPrefs();
+                  renderSettings();
+                },
+              },
+              `${sz}%`
+            )
+          )
+        ),
+        el(
+          "label",
+          { className: "row-wrap", style: "cursor:pointer;" },
+          el("input", {
+            type: "checkbox",
+            checked: currentContrast,
+            onChange: (e) => {
+              localStorage.setItem(PREF_CONTRAST, e.target.checked ? "1" : "0");
+              applyAccessibilityPrefs();
+            },
+          }),
+          el("span", {}, "High-contrast mode")
+        )
+      ),
+
+      el(
+        "section",
+        { className: "card stack", id: "sync-issues-panel" },
+        el(
+          "div",
+          { className: "page-header" },
+          el("h3", { className: "section-title" }, `Sync issues (${failedItems.length})`),
+          failedItems.length > 0
             ? el(
                 "button",
                 {
                   type: "button",
-                  className: "btn btn-danger",
-                  onClick: handleLogout,
+                  className: "btn btn-primary btn-sm",
+                  onClick: async () => {
+                    await retryFailedOutbox();
+                    renderSettings();
+                  },
                 },
-                "Sign out"
+                "Retry all"
               )
-            : el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-secondary",
-                  onClick: () => navigate("#/login"),
-                },
-                "Sign in"
+            : null
+        ),
+        failedItems.length === 0
+          ? el("p", { className: "state-text" }, "No failed sync items.")
+          : el(
+              "div",
+              { className: "list-stack" },
+              ...failedItems.map((item) =>
+                el(
+                  "div",
+                  { className: "list-item" },
+                  el(
+                    "div",
+                    { className: "list-item-main" },
+                    el("h4", { className: "list-item-title" }, `${item.entity} · ${item.operation}`),
+                    el("p", { className: "list-item-meta" }, `Reason: ${item.last_error || "Error"}`)
+                  ),
+                  el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-secondary btn-sm",
+                      onClick: async () => {
+                        await retryFailedOutbox();
+                        renderSettings();
+                      },
+                    },
+                    "Retry"
+                  )
+                )
               )
-        )
-      ),
-
-      syncIssuesSection,
-      privacySection
+            )
+      )
     )
   );
 }
