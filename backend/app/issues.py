@@ -10,13 +10,17 @@ from flask import Blueprint, Response, current_app, jsonify, request
 from flask_jwt_extended import jwt_required
 from PIL import Image
 
-from app.auth import get_current_user
+from app.auth import get_current_user, require_roles
 from app.models import (
     Attachment,
     AttachmentBlob,
     Authority,
     DispatchLog,
+    Household,
     Issue,
+    IssueEvent,
+    Patient,
+    User,
     db,
     next_server_seq,
 )
@@ -357,3 +361,121 @@ def dispatch_issue(issue_id: str):
             ),
             502,
         )
+
+
+@issues_bp.route("/admin/issues", methods=["GET"])
+@require_roles("supervisor")
+def admin_list_issues():
+    """Admin endpoint: list all non-deleted complaints/issues across all users."""
+    issues = (
+        Issue.query.filter_by(deleted=False)
+        .order_by(Issue.updated_at.desc())
+        .all()
+    )
+    items = []
+    for iss in issues:
+        reporter = db.session.get(User, iss.owner_id)
+        hh = db.session.get(Household, iss.household_id) if iss.household_id else None
+        pt = db.session.get(Patient, iss.patient_id) if iss.patient_id else None
+        auth = db.session.get(Authority, iss.authority_id) if iss.authority_id else None
+        atts = Attachment.query.filter_by(issue_id=iss.id, deleted=False).all()
+        events = (
+            IssueEvent.query.filter_by(issue_id=iss.id, deleted=False)
+            .order_by(IssueEvent.created_at.desc())
+            .all()
+        )
+        items.append(
+            {
+                "id": iss.id,
+                "reference_no": iss.reference_no,
+                "title": iss.title,
+                "description": iss.description,
+                "category": iss.category,
+                "device_type": iss.device_type,
+                "problem": iss.problem,
+                "priority": iss.priority,
+                "status": iss.status,
+                "escalation_level": iss.escalation_level,
+                "authority_name": auth.name if auth else "",
+                "reporter_name": reporter.full_name if reporter else "Unknown",
+                "reporter_email": reporter.email if reporter else "",
+                "household_code": hh.household_code if hh else "",
+                "village": hh.village if hh else "",
+                "patient_name": pt.full_name if pt else "",
+                "resolution_note": iss.resolution_note,
+                "created_at": iss.created_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+                "updated_at": iss.updated_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+                "attachments": [
+                    {"id": a.id, "kind": a.kind, "caption": a.caption} for a in atts
+                ],
+                "events": [
+                    {
+                        "id": e.id,
+                        "type": e.type,
+                        "from_status": e.from_status,
+                        "to_status": e.to_status,
+                        "note": e.note,
+                        "created_at": e.created_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+                    }
+                    for e in events
+                ],
+            }
+        )
+    return jsonify({"issues": items}), 200
+
+
+@issues_bp.route("/admin/issues/<issue_id>/status", methods=["POST"])
+@require_roles("supervisor")
+def admin_update_issue_status(issue_id: str):
+    """Admin endpoint: update complaint status and notify original owner on next sync."""
+    iss = db.session.get(Issue, issue_id)
+    if not iss or iss.deleted:
+        return jsonify({"error": "Issue not found"}), 404
+
+    body = request.get_json(silent=True) or {}
+    new_status = str(body.get("status") or "").strip()
+    note = _strip_ctrl(body.get("note") or "", 1000).strip()
+
+    if new_status not in ("acknowledged", "in_progress", "resolved", "rejected"):
+        return jsonify({"error": "Invalid status"}), 400
+
+    now = datetime.now(timezone.utc)
+    old_status = iss.status
+    iss.status = new_status
+    iss.updated_at = now
+    iss.server_seq = next_server_seq()
+    if new_status == "resolved":
+        iss.resolved_at = now
+        if note:
+            iss.resolution_note = note
+
+    ev = IssueEvent(
+        id=str(uuid.uuid4()),
+        owner_id=iss.owner_id,
+        server_seq=next_server_seq(),
+        issue_id=iss.id,
+        type="resolved" if new_status == "resolved" else "authority_response",
+        from_status=old_status,
+        to_status=new_status,
+        note=note or f"Admin updated status to {new_status}",
+        created_at=now,
+        updated_at=now,
+    )
+    db.session.add(ev)
+    db.session.commit()
+    return jsonify({"status": "ok", "issue_status": new_status}), 200
+
+
+@issues_bp.route("/admin/attachments/<att_id>/content", methods=["GET"])
+@require_roles("supervisor")
+def admin_get_attachment_content(att_id: str):
+    """Admin endpoint: view photo attached to any user's complaint."""
+    att = db.session.get(Attachment, att_id)
+    blob = db.session.get(AttachmentBlob, att_id) if att else None
+    if not att or att.deleted or not blob:
+        return jsonify({"error": "Not found"}), 404
+
+    resp = Response(blob.data, status=200, mimetype="image/jpeg")
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "private"
+    return resp

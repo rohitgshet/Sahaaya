@@ -198,3 +198,28 @@ export async function dispatchIssueRequest(issueId, payload) {
     body: JSON.stringify(payload),
   });
 }
+
+export async function fetchAdminIssues() {
+  return apiFetch("/api/admin/issues");
+}
+
+export async function updateAdminIssueStatus(issueId, payload) {
+  return apiFetch(`/api/admin/issues/${encodeURIComponent(issueId)}/status`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAdminAttachmentBlob(attId) {
+  const session = getSession();
+  const resp = await fetch(`${API_BASE_URL}/api/admin/attachments/${encodeURIComponent(attId)}/content`, {
+    headers: session?.token ? { Authorization: `Bearer ${session.token}` } : {},
+  });
+  if (resp.status === 401) {
+    markAuthRequired();
+  }
+  if (!resp.ok) {
+    throw new Error(`Failed to load photo (${resp.status})`);
+  }
+  return resp.blob();
+}

@@ -29,6 +29,7 @@ import { renderPrivacy } from "./views/privacy.js";
 import { renderReferralForm, renderReferralsList } from "./views/referrals.js";
 import { renderReports } from "./views/reports.js";
 import { applyAccessibilityPrefs, renderSettings } from "./views/settings.js";
+import { renderAdminDashboard } from "./views/admin.js";
 import {
   renderVisitDetail,
   renderVisitForm,
@@ -118,7 +119,12 @@ addRoute("/admin-login", () =>
   })
 );
 
-addRoute("/dashboard", requireSession(renderDashboard));
+addRoute("/dashboard", requireSession((ctx) => {
+  const s = getSession();
+  if (s?.role === "supervisor") return renderAdminDashboard(ctx);
+  return renderDashboard(ctx);
+}));
+addRoute("/admin", requireSession(renderAdminDashboard));
 
 addRoute("/households", requireSession(renderHouseholdsList));
 addRoute("/households/new", requireSession(renderHouseholdForm));
