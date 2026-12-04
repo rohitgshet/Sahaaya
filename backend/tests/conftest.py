@@ -9,7 +9,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from app import create_app
 from app.config import TestingConfig
 from app.models import db
-from app.seed import seed_data
+from app.seed import load_authorities, seed_data
 
 
 @pytest.fixture()
@@ -17,6 +17,7 @@ def app():
     app = create_app(TestingConfig)
     with app.app_context():
         db.create_all()
+        load_authorities(app.config["AUTHORITIES_PATH"])
         seed_data()
         yield app
         db.session.remove()
