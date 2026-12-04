@@ -6,7 +6,7 @@ from pathlib import Path
 
 FRONTEND_DIR = Path(__file__).resolve().parent
 PORT = int(os.environ.get("FRONTEND_PORT", "5173"))
-HOST = os.environ.get("FRONTEND_HOST", "127.0.0.1")
+HOST = os.environ.get("FRONTEND_HOST", "0.0.0.0")
 API_ORIGIN = os.environ.get("API_ORIGIN", "http://localhost:5000")
 
 

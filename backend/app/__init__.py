@@ -40,6 +40,20 @@ def create_app(config_class=Config) -> Flask:
     app.register_blueprint(issues_bp)
     app.register_blueprint(sync_bp)
 
+    @app.route("/", methods=["GET"])
+    def api_root():
+        return (
+            jsonify(
+                {
+                    "service": "SAHAAYA API",
+                    "status": "ok",
+                    "frontend_url": "http://localhost:5173",
+                    "health_url": "/api/health",
+                }
+            ),
+            200,
+        )
+
     @app.route("/api/health", methods=["GET"])
     def health():
         return jsonify({"status": "ok", "phase": 3}), 200
