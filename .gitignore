@@ -5,8 +5,13 @@ __pycache__/
 .venv/
 venv/
 env/
+*.log
 
-# Flask / SQLite instance
+# Environment secrets
+.env
+backend/.env
+
+# Flask / SQLite instance (legacy Phase 1)
 instance/
 *.db
 *.sqlite
