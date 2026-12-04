@@ -1,39 +1,59 @@
-import sqlite3
 from pathlib import Path
-from flask import current_app, g
+from flask import current_app
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
-SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
-
-
-def connect_db(db_path: str) -> sqlite3.Connection:
-    """Open a SQLite connection with foreign keys enabled."""
-    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path, detect_types=sqlite3.PARSE_DECLTYPES)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON;")
-    return conn
+MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
 
 
-def get_db() -> sqlite3.Connection:
-    """Get request-scoped database connection."""
-    if "db" not in g:
-        g.db = connect_db(current_app.config["DATABASE_PATH"])
-    return g.db
+def create_pool(database_url: str) -> ConnectionPool:
+    """Create a psycopg_pool ConnectionPool configured with dict_row."""
+    return ConnectionPool(
+        conninfo=database_url,
+        min_size=1,
+        max_size=10,
+        kwargs={"row_factory": dict_row},
+        open=True,
+    )
 
 
-def close_db(_error=None) -> None:
-    """Close request-scoped database connection."""
-    db = g.pop("db", None)
-    if db is not None:
-        db.close()
+def get_pool() -> ConnectionPool:
+    """Return the application's PostgreSQL connection pool."""
+    return current_app.extensions["pg_pool"]
 
 
-def init_db(db_path: str) -> None:
-    """Create database tables if they do not exist."""
-    conn = connect_db(db_path)
-    try:
-        schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
-        conn.executescript(schema_sql)
-        conn.commit()
-    finally:
-        conn.close()
+def run_migrations(pool: ConnectionPool) -> list[str]:
+    """Run pending SQL migrations in backend/migrations/ inside transactions."""
+    applied_now: list[str] = []
+    migration_files = sorted(MIGRATIONS_DIR.glob("*.sql"))
+
+    with pool.connection() as conn:
+        with conn.transaction():
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version TEXT PRIMARY KEY,
+                    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+                """
+            )
+
+        existing = {
+            row["version"]
+            for row in conn.execute("SELECT version FROM schema_migrations").fetchall()
+        }
+
+        for path in migration_files:
+            version = path.name
+            if version in existing:
+                continue
+            sql = path.read_text(encoding="utf-8")
+            with conn.transaction():
+                conn.execute(sql)
+                conn.execute(
+                    "INSERT INTO schema_migrations (version) VALUES (%s)",
+                    (version,),
+                )
+            applied_now.append(version)
+
+    return applied_now
