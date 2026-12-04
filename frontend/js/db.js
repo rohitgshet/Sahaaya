@@ -3,7 +3,7 @@
  */
 
 const DB_PREFIX = "sahaaya_db_";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export const ENTITY_STORES = [
   "households",
@@ -11,17 +11,16 @@ export const ENTITY_STORES = [
   "visits",
   "follow_ups",
   "referrals",
+  "referral_events",
   "education_activities",
+  "issues",
+  "issue_events",
+  "attachments",
 ];
 
 let currentUserId = "anon";
 let dbPromise = null;
 
-/**
- * Scope IndexedDB to the active user ID so different users on the same device
- * never see each other's local records.
- * @param {string} userId
- */
 export function setActiveDbUser(userId) {
   const next = userId || "anon";
   if (next !== currentUserId) {
@@ -37,10 +36,17 @@ export function resetDBConnection() {
   }
 }
 
-/**
- * Open (or return cached) IndexedDB connection for the active user.
- * @returns {Promise<IDBDatabase>}
- */
+export async function clearCurrentUserDB() {
+  const dbName = `${DB_PREFIX}${currentUserId}`;
+  resetDBConnection();
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.deleteDatabase(dbName);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error || new Error("Failed to clear local database"));
+    req.onblocked = () => resolve();
+  });
+}
+
 export function openDB() {
   if (dbPromise) return dbPromise;
 
@@ -82,14 +88,49 @@ export function openDB() {
       if (!db.objectStoreNames.contains("referrals")) {
         const s = db.createObjectStore("referrals", { keyPath: "id" });
         s.createIndex("patient_id", "patient_id", { unique: false });
+        s.createIndex("status", "status", { unique: false });
         s.createIndex("updated_at", "updated_at", { unique: false });
         s.createIndex("deleted", "deleted", { unique: false });
+      }
+      if (!db.objectStoreNames.contains("referral_events")) {
+        const s = db.createObjectStore("referral_events", { keyPath: "id" });
+        s.createIndex("referral_id", "referral_id", { unique: false });
       }
       if (!db.objectStoreNames.contains("education_activities")) {
         const s = db.createObjectStore("education_activities", { keyPath: "id" });
         s.createIndex("household_id", "household_id", { unique: false });
+        s.createIndex("visit_id", "visit_id", { unique: false });
         s.createIndex("updated_at", "updated_at", { unique: false });
         s.createIndex("deleted", "deleted", { unique: false });
+      }
+      if (!db.objectStoreNames.contains("issues")) {
+        const s = db.createObjectStore("issues", { keyPath: "id" });
+        s.createIndex("patient_id", "patient_id", { unique: false });
+        s.createIndex("household_id", "household_id", { unique: false });
+        s.createIndex("status", "status", { unique: false });
+        s.createIndex("reference_no", "reference_no", { unique: false });
+      }
+      if (!db.objectStoreNames.contains("issue_events")) {
+        const s = db.createObjectStore("issue_events", { keyPath: "id" });
+        s.createIndex("issue_id", "issue_id", { unique: false });
+      }
+      if (!db.objectStoreNames.contains("attachments")) {
+        const s = db.createObjectStore("attachments", { keyPath: "id" });
+        s.createIndex("issue_id", "issue_id", { unique: false });
+      }
+      if (!db.objectStoreNames.contains("blobs")) {
+        db.createObjectStore("blobs", { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains("dispatches")) {
+        const s = db.createObjectStore("dispatches", { keyPath: "id" });
+        s.createIndex("issue_id", "issue_id", { unique: false });
+      }
+      if (!db.objectStoreNames.contains("authorities")) {
+        db.createObjectStore("authorities", { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains("dispatch_queue")) {
+        const s = db.createObjectStore("dispatch_queue", { keyPath: "op_id" });
+        s.createIndex("issue_id", "issue_id", { unique: false });
       }
       if (!db.objectStoreNames.contains("outbox")) {
         const s = db.createObjectStore("outbox", { keyPath: "op_id" });
@@ -108,12 +149,6 @@ export function openDB() {
   return dbPromise;
 }
 
-/**
- * Wrap an IDBRequest in a Promise.
- * @template T
- * @param {IDBRequest<T>} req
- * @returns {Promise<T>}
- */
 export function reqToPromise(req) {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
@@ -121,13 +156,6 @@ export function reqToPromise(req) {
   });
 }
 
-/**
- * Run a callback inside an IndexedDB transaction across one or more stores.
- * @param {string|string[]} storeNames
- * @param {"readonly"|"readwrite"} mode
- * @param {(stores: Record<string, IDBObjectStore>, tx: IDBTransaction) => any} callback
- * @returns {Promise<any>}
- */
 export async function withTransaction(storeNames, mode, callback) {
   const db = await openDB();
   const names = Array.isArray(storeNames) ? storeNames : [storeNames];
@@ -145,9 +173,7 @@ export async function withTransaction(storeNames, mode, callback) {
     } catch (err) {
       try {
         tx.abort();
-      } catch (_) {
-        // ignore abort error
-      }
+      } catch (_) {}
       reject(err);
       return;
     }

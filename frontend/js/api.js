@@ -28,9 +28,7 @@ export function getSession() {
     if (parsed && parsed.token && parsed.user_id && parsed.email) {
       return parsed;
     }
-  } catch (_) {
-    // ignore corrupt storage
-  }
+  } catch (_) {}
   return null;
 }
 
@@ -51,7 +49,6 @@ export function isAuthRequired() {
 }
 
 export function markAuthRequired() {
-  // Never deletes local IndexedDB data or outbox
   localStorage.setItem(AUTH_REQ_KEY, "1");
   notifyAuth();
 }
@@ -67,7 +64,7 @@ export async function apiFetch(path, options = {}) {
   const session = getSession();
   const headers = {
     Accept: "application/json",
-    ...(options.body ? { "Content-Type": "application/json" } : {}),
+    ...(options.body && !(options.body instanceof Blob) ? { "Content-Type": "application/json" } : {}),
     ...(options.headers || {}),
   };
 
@@ -109,20 +106,31 @@ export async function checkHealth() {
   return apiFetch("/api/health", { skipAuth: true });
 }
 
-export async function loginWithEmail(email) {
+export async function loginWithPassword(email, password) {
   return apiFetch("/api/auth/login", {
     method: "POST",
     skipAuth: true,
-    body: JSON.stringify({ email }),
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export async function adminLoginWithPassword(email, password) {
+  return apiFetch("/api/auth/admin/login", {
+    method: "POST",
+    skipAuth: true,
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export async function registerPublicUser(email, password, fullName) {
+  return apiFetch("/api/auth/register", {
+    method: "POST",
+    skipAuth: true,
+    body: JSON.stringify({ email, password, full_name: fullName }),
   });
 }
 
 export async function logoutSession() {
-  try {
-    await apiFetch("/api/auth/logout", { method: "POST" });
-  } catch (_) {
-    // Even if offline or already expired, clear local token
-  }
   clearSession();
 }
 
@@ -139,4 +147,54 @@ export async function pushSyncBatch(changes) {
 
 export async function pullChanges(sinceSeq = 0, limit = 200) {
   return apiFetch(`/api/changes?since_seq=${encodeURIComponent(sinceSeq)}&limit=${limit}`);
+}
+
+export async function fetchAuthorities() {
+  return apiFetch("/api/authorities");
+}
+
+export async function uploadAttachmentBlob(attId, blob, sha256) {
+  const session = getSession();
+  const resp = await fetch(`${API_BASE_URL}/api/attachments/${encodeURIComponent(attId)}/content`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "image/jpeg",
+      "X-Content-SHA256": sha256,
+      ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
+    },
+    body: blob,
+  });
+
+  if (resp.status === 401) {
+    markAuthRequired();
+  }
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const err = new Error(data?.error || `Upload failed (${resp.status})`);
+    err.status = resp.status;
+    err.code = data?.code || null;
+    throw err;
+  }
+  return data;
+}
+
+export async function fetchAttachmentBlob(attId) {
+  const session = getSession();
+  const resp = await fetch(`${API_BASE_URL}/api/attachments/${encodeURIComponent(attId)}/content`, {
+    headers: session?.token ? { Authorization: `Bearer ${session.token}` } : {},
+  });
+  if (resp.status === 401) {
+    markAuthRequired();
+  }
+  if (!resp.ok) {
+    throw new Error(`Failed to load photo (${resp.status})`);
+  }
+  return resp.blob();
+}
+
+export async function dispatchIssueRequest(issueId, payload) {
+  return apiFetch(`/api/issues/${encodeURIComponent(issueId)}/dispatch`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
