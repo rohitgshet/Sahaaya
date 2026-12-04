@@ -1,197 +1,74 @@
-import uuid
-from datetime import datetime, timedelta, timezone
-
-from app.auth import _hash_token
-
-
-def _create_user_session(pg_app, email: str) -> tuple[str, str]:
-    """Helper to insert a user + active session directly for non-SMTP tests."""
-    pool = pg_app.extensions["pg_pool"]
-    user_id = str(uuid.uuid4())
-    token = f"tok-{uuid.uuid4()}"
-    token_hash = _hash_token(token)
-    expires = datetime.now(timezone.utc) + timedelta(days=30)
-    with pool.connection() as conn:
-        with conn.transaction():
-            conn.execute(
-                "INSERT INTO users (id, email) VALUES (%s, %s)",
-                (user_id, email),
-            )
-            conn.execute(
-                "INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES (%s, %s, %s, %s)",
-                (str(uuid.uuid4()), user_id, token_hash, expires),
-            )
-    return user_id, token
+from app.models import Area, AshaAssignment, Role, User
 
 
 def test_health(client):
     resp = client.get("/api/health")
     assert resp.status_code == 200
-    assert resp.get_json()["status"] == "ok"
+    assert resp.get_json() == {"status": "ok", "phase": 1}
 
 
-def test_protected_routes_require_auth(client):
-    for method, path in [
-        ("GET", "/api/auth/me"),
-        ("POST", "/api/auth/logout"),
-        ("POST", "/api/demo/seed"),
-        ("GET", "/api/changes?since_seq=0"),
-        ("POST", "/api/sync"),
-    ]:
-        resp = client.open(path, method=method)
-        assert resp.status_code == 401, f"{method} {path} did not return 401"
+def test_seed_creates_roles_areas_and_users(app):
+    with app.app_context():
+        assert Role.query.count() == 3
+        assert Area.query.count() == 4
+        assert User.query.count() == 4
+        assert AshaAssignment.query.count() == 3
+
+        sup = User.query.filter_by(email="supervisor@sahaaya.org").first()
+        assert sup is not None and sup.role.name == "supervisor"
+        assert sup.check_password("password123")
 
 
-def test_direct_email_login_and_logout_flow(client):
-    email = f"worker-{uuid.uuid4().hex[:6]}@example.org"
-    resp = client.post("/api/auth/login", json={"email": email})
-    assert resp.status_code == 200
+def test_register_always_assigns_public_role(client):
+    resp = client.post(
+        "/api/auth/register",
+        json={
+            "email": "citizen@example.org",
+            "password": "mypassword",
+            "full_name": "Citizen One",
+            "role": "supervisor",  # ignored by server
+        },
+    )
+    assert resp.status_code == 201
     data = resp.get_json()
-    token = data["token"]
-    assert data["user"]["email"] == email
+    assert data["user"]["role"] == "public"
+    assert "access_token" in data
 
-    # Invalid email returns 400
-    bad_resp = client.post("/api/auth/login", json={"email": "not-an-email"})
-    assert bad_resp.status_code == 400
-
-    # /api/auth/me works, logout revokes
-    me_resp = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
-    assert me_resp.status_code == 200
-    out_resp = client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token}"})
-    assert out_resp.status_code == 200
-    me_after = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
-    assert me_after.status_code == 401
-
-
-def test_seed_idempotent_and_tenant_isolation(client, pg_app):
-    _, tok_a = _create_user_session(pg_app, "a@example.org")
-    _, tok_b = _create_user_session(pg_app, "b@example.org")
-
-    r1 = client.post("/api/demo/seed", headers={"Authorization": f"Bearer {tok_a}"})
-    r2 = client.post("/api/demo/seed", headers={"Authorization": f"Bearer {tok_a}"})
-    assert r1.status_code == 200 and r2.status_code == 200
-
-    ch_a = client.get("/api/changes?since_seq=0", headers={"Authorization": f"Bearer {tok_a}"}).get_json()
-    assert len(ch_a["changes"]["households"]) == 6
-    assert len(ch_a["changes"]["patients"]) == 12
-
-    # User B sees 0 records
-    ch_b = client.get("/api/changes?since_seq=0", headers={"Authorization": f"Bearer {tok_b}"}).get_json()
-    assert len(ch_b["changes"]["households"]) == 0
-
-    # User B cannot overwrite User A's household even by guessing its UUID
-    hh_a = ch_a["changes"]["households"][0]
-    sync_b = client.post(
-        "/api/sync",
-        headers={"Authorization": f"Bearer {tok_b}"},
+    # Duplicate email returns 409
+    dup = client.post(
+        "/api/auth/register",
         json={
-            "changes": [
-                {
-                    "op_id": str(uuid.uuid4()),
-                    "entity": "households",
-                    "record_id": hh_a["id"],
-                    "operation": "update",
-                    "payload": {**hh_a, "head_name": "Hijacked", "updated_at": "2099-01-01T00:00:00Z"},
-                }
-            ]
+            "email": "citizen@example.org",
+            "password": "mypassword",
+            "full_name": "Citizen Dup",
         },
     )
-    assert sync_b.status_code == 200
-    assert sync_b.get_json()["results"][0]["status"] == "rejected"
-    assert sync_b.get_json()["results"][0]["reason"] == "FORBIDDEN_RECORD"
+    assert dup.status_code == 409
 
 
-def test_sync_idempotency_lww_parent_order_and_partial_errors(client, pg_app):
-    _, tok = _create_user_session(pg_app, "sync@example.org")
-    hh_id = str(uuid.uuid4())
-    pt_id = str(uuid.uuid4())
-    op1 = str(uuid.uuid4())
-    op2 = str(uuid.uuid4())
-    op_bad = str(uuid.uuid4())
-
-    # Child appears before parent in JSON, plus one bad FK record
-    batch = {
-        "changes": [
-            {
-                "op_id": op2,
-                "entity": "patients",
-                "record_id": pt_id,
-                "operation": "create",
-                "payload": {
-                    "household_id": hh_id,
-                    "full_name": "Child First",
-                    "age": 12,
-                    "created_at": "2026-12-04T10:00:00Z",
-                    "updated_at": "2026-12-04T10:00:00Z",
-                },
-            },
-            {
-                "op_id": op1,
-                "entity": "households",
-                "record_id": hh_id,
-                "operation": "create",
-                "payload": {
-                    "household_code": "HH-0100",
-                    "head_name": "Parent Second",
-                    "village": "Testpur",
-                    "member_count": 3,
-                    "created_at": "2026-12-04T10:00:00Z",
-                    "updated_at": "2026-12-04T10:00:00Z",
-                },
-            },
-            {
-                "op_id": op_bad,
-                "entity": "patients",
-                "record_id": str(uuid.uuid4()),
-                "operation": "create",
-                "payload": {
-                    "household_id": str(uuid.uuid4()),
-                    "full_name": "Bad FK",
-                    "age": 20,
-                    "created_at": "2026-12-04T10:00:00Z",
-                    "updated_at": "2026-12-04T10:00:00Z",
-                },
-            },
-        ]
-    }
-
-    r1 = client.post("/api/sync", headers={"Authorization": f"Bearer {tok}"}, json=batch)
-    assert r1.status_code == 200
-    by_op = {x["op_id"]: x for x in r1.get_json()["results"]}
-    assert by_op[op1]["status"] == "applied"
-    assert by_op[op2]["status"] == "applied"
-    assert by_op[op_bad]["status"] == "rejected"
-
-    # Same batch twice -> skipped
-    r2 = client.post("/api/sync", headers={"Authorization": f"Bearer {tok}"}, json=batch)
-    by_op2 = {x["op_id"]: x for x in r2.get_json()["results"]}
-    assert by_op2[op1]["status"] == "skipped"
-    assert by_op2[op2]["status"] == "skipped"
-
-    # Stale update rejected with server_record returned
-    stale = client.post(
-        "/api/sync",
-        headers={"Authorization": f"Bearer {tok}"},
-        json={
-            "changes": [
-                {
-                    "op_id": str(uuid.uuid4()),
-                    "entity": "households",
-                    "record_id": hh_id,
-                    "operation": "update",
-                    "payload": {
-                        "household_code": "HH-0100",
-                        "head_name": "Old Name",
-                        "village": "Testpur",
-                        "member_count": 3,
-                        "created_at": "2026-12-04T10:00:00Z",
-                        "updated_at": "2026-12-04T09:00:00Z",
-                    },
-                }
-            ]
-        },
+def test_login_and_me(client):
+    bad = client.post(
+        "/api/auth/login",
+        json={"email": "asha1@sahaaya.org", "password": "wrong"},
     )
-    res_stale = stale.get_json()["results"][0]
-    assert res_stale["status"] == "rejected"
-    assert res_stale["reason"] == "STALE_UPDATE"
-    assert res_stale["server_record"]["head_name"] == "Parent Second"
+    assert bad.status_code == 401
+
+    ok = client.post(
+        "/api/auth/login",
+        json={"email": "asha1@sahaaya.org", "password": "password123"},
+    )
+    assert ok.status_code == 200
+    token = ok.get_json()["access_token"]
+    assert ok.get_json()["user"]["role"] == "asha"
+
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.status_code == 200
+    assert me.get_json()["user"]["email"] == "asha1@sahaaya.org"
+
+
+def test_areas_list(client):
+    resp = client.get("/api/areas")
+    assert resp.status_code == 200
+    names = [a["name"] for a in resp.get_json()["areas"]]
+    assert "Nandipur PHC" in names
+    assert "Kesarwadi" in names

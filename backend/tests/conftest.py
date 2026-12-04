@@ -1,48 +1,28 @@
 import sys
 from pathlib import Path
 import pytest
-import psycopg
 
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
 
 from app import create_app
-from config import TestingConfig
-
-
-@pytest.fixture(scope="session")
-def pg_app():
-    """Create Flask app against TEST_DATABASE_URL with clean schema per test session."""
-    db_url = TestingConfig.DATABASE_URL
-    with psycopg.connect(db_url, autocommit=True) as conn:
-        conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-
-    app = create_app(TestingConfig)
-    yield app
+from app.config import TestingConfig
+from app.models import db
+from app.seed import seed_data
 
 
 @pytest.fixture()
-def client(pg_app):
-    """Truncate tables between tests and yield a Flask test client."""
-    pool = pg_app.extensions["pg_pool"]
-    with pool.connection() as conn:
-        with conn.transaction():
-            conn.execute(
-                """
-                TRUNCATE TABLE
-                    sync_log,
-                    education_activities,
-                    referrals,
-                    follow_ups,
-                    visits,
-                    patients,
-                    households,
-                    sessions,
-                    otp_codes,
-                    users
-                RESTART IDENTITY CASCADE
-                """
-            )
-    with pg_app.test_client() as test_client:
-        yield test_client
+def app():
+    app = create_app(TestingConfig)
+    with app.app_context():
+        db.create_all()
+        seed_data()
+        yield app
+        db.session.remove()
+        db.drop_all()
+
+
+@pytest.fixture()
+def client(app):
+    return app.test_client()

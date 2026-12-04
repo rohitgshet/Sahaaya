@@ -1,60 +1,59 @@
-import atexit
-import logging
-from flask import Flask, jsonify, make_response, request
+from pathlib import Path
+from flask import Flask, jsonify
+from flask_cors import CORS
+from flask_jwt_extended import JWTManager
+from flask_migrate import Migrate
 from werkzeug.exceptions import HTTPException
-from config import Config
-from app.db import create_pool, run_migrations
+
+from app.config import Config
+from app.models import db
+
+migrate = Migrate()
+jwt = JWTManager()
 
 
 def create_app(config_class=Config) -> Flask:
-    """Flask application factory for SAHAAYA Phase 2 API."""
+    """Flask application factory for SAHAAYA."""
     app = Flask(__name__)
     app.config.from_object(config_class)
 
-    if not app.logger.handlers:
-        logging.basicConfig(level=logging.INFO)
+    Path(app.config["UPLOAD_FOLDER"]).mkdir(parents=True, exist_ok=True)
+    Path(app.instance_path).mkdir(parents=True, exist_ok=True)
 
-    pool = create_pool(app.config["DATABASE_URL"])
-    app.extensions["pg_pool"] = pool
-    atexit.register(pool.close)
+    db.init_app(app)
+    migrate.init_app(app, db)
+    jwt.init_app(app)
+    CORS(
+        app,
+        resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}},
+        supports_credentials=False,
+    )
 
-    applied = run_migrations(pool)
-    if applied:
-        app.logger.info("Applied DB migrations: %s", applied)
-
+    from app.areas import areas_bp
     from app.auth import auth_bp
-    from app.routes import bp
 
     app.register_blueprint(auth_bp)
-    app.register_blueprint(bp)
+    app.register_blueprint(areas_bp)
 
-    @app.before_request
-    def handle_cors_preflight():
-        if request.method == "OPTIONS":
-            resp = make_response("", 204)
-            return resp
+    @app.route("/api/health", methods=["GET"])
+    def health():
+        return jsonify({"status": "ok", "phase": 1}), 200
 
-    @app.after_request
-    def apply_headers(response):
-        origin = request.headers.get("Origin")
-        allowed = app.config.get("CORS_ALLOWED_ORIGINS") or []
-        if origin and origin in allowed:
-            response.headers["Access-Control-Allow-Origin"] = origin
-            response.headers["Vary"] = "Origin"
-            response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
-            response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    @app.cli.command("seed")
+    def seed_command():
+        """Seed roles, areas, supervisor, ASHA workers, and public user."""
+        from app.seed import seed_data
 
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        return response
+        counts = seed_data()
+        print(f"Seeded: {counts}")
 
     @app.errorhandler(HTTPException)
-    def handle_http_exception(err: HTTPException):
+    def handle_http_err(err: HTTPException):
         return jsonify({"error": err.description or err.name}), err.code
 
     @app.errorhandler(Exception)
-    def handle_unexpected_exception(err: Exception):
-        app.logger.exception("Unhandled server error: %s", type(err).__name__)
+    def handle_unexpected(err: Exception):
+        app.logger.exception("Unhandled error: %s", type(err).__name__)
         return jsonify({"error": "Internal server error"}), 500
 
     return app

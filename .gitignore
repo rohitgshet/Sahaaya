@@ -11,8 +11,10 @@ env/
 .env
 backend/.env
 
-# Flask / SQLite instance (legacy Phase 1)
+# SQLite & uploads (never commit user uploads or local DB)
 instance/
+backend/instance/
+backend/uploads/
 *.db
 *.sqlite
 *.sqlite3

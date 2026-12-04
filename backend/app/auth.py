@@ -1,153 +1,108 @@
-import hashlib
 import re
-import secrets
-import uuid
-from datetime import datetime, timedelta, timezone
 from functools import wraps
-
-from flask import Blueprint, current_app, g, jsonify, request
-from app.db import get_pool
+from flask import Blueprint, jsonify, request
+from flask_jwt_extended import (
+    create_access_token,
+    get_jwt_identity,
+    jwt_required,
+)
+from app.models import Role, User, db
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
 
 _EMAIL_RE = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
-SESSION_TTL_DAYS = 30
 
 
-def _normalise_email(raw: str) -> str:
-    return (raw or "").strip().lower()
-
-
-def _hash_token(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
-def authenticate_bearer_token(token: str):
-    """Validate bearer token and return user/session dict or None."""
-    if not token:
+def get_current_user() -> User | None:
+    """Return the authenticated User row for the current JWT, or None."""
+    user_id = get_jwt_identity()
+    if not user_id:
         return None
-    token_hash = _hash_token(token)
-    pool = get_pool()
-    now = datetime.now(timezone.utc)
-    new_expiry = now + timedelta(days=SESSION_TTL_DAYS)
-
-    with pool.connection() as conn:
-        row = conn.execute(
-            """
-            SELECT s.id AS session_id, s.user_id, s.expires_at, u.email
-            FROM sessions s
-            JOIN users u ON u.id = s.user_id
-            WHERE s.token_hash = %s
-              AND s.revoked_at IS NULL
-              AND s.expires_at > %s
-            """,
-            (token_hash, now),
-        ).fetchone()
-        if not row:
-            return None
-
-        with conn.transaction():
-            conn.execute(
-                "UPDATE sessions SET expires_at = %s WHERE id = %s",
-                (new_expiry, row["session_id"]),
-            )
-
-        return {
-            "id": str(row["user_id"]),
-            "email": row["email"],
-            "session_id": str(row["session_id"]),
-        }
+    return db.session.get(User, user_id)
 
 
-def require_auth(fn):
-    """Protect an API endpoint with Authorization: Bearer <token>."""
+def require_roles(*allowed_roles: str):
+    """Enforce JWT auth and check that the user's role is in allowed_roles."""
 
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        auth_header = request.headers.get("Authorization", "")
-        if not auth_header.startswith("Bearer "):
-            return jsonify({"error": "Authentication required", "code": "UNAUTHORIZED"}), 401
-        token = auth_header[7:].strip()
-        user = authenticate_bearer_token(token)
-        if not user:
-            return jsonify({"error": "Invalid or expired session", "code": "UNAUTHORIZED"}), 401
-        g.current_user = user
-        return fn(*args, **kwargs)
+    def decorator(fn):
+        @wraps(fn)
+        @jwt_required()
+        def wrapper(*args, **kwargs):
+            user = get_current_user()
+            if not user or not user.role:
+                return jsonify({"error": "User not found"}), 401
+            if allowed_roles and user.role.name not in allowed_roles:
+                return jsonify({"error": "Forbidden for your role"}), 403
+            return fn(*args, **kwargs)
 
-    return wrapper
+        return wrapper
+
+    return decorator
+
+
+@auth_bp.route("/register", methods=["POST"])
+def register():
+    """Register a new public user account (always assigned the 'public' role)."""
+    data = request.get_json(silent=True) or {}
+    email = (data.get("email") or "").strip().lower()
+    password = data.get("password") or ""
+    full_name = (data.get("full_name") or "").strip()
+    district = (data.get("district") or "Sahyadri").strip() or "Sahyadri"
+
+    if not _EMAIL_RE.match(email):
+        return jsonify({"error": "Enter a valid email address."}), 400
+    if len(password) < 6:
+        return jsonify({"error": "Password must be at least 6 characters."}), 400
+    if not full_name:
+        return jsonify({"error": "Full name is required."}), 400
+
+    if User.query.filter_by(email=email).first():
+        return jsonify({"error": "An account with this email already exists."}), 409
+
+    public_role = Role.query.filter_by(name="public").first()
+    if not public_role:
+        return jsonify({"error": "Server roles not initialized."}), 500
+
+    user = User(
+        email=email,
+        full_name=full_name,
+        role_id=public_role.id,
+        district=district,
+    )
+    user.set_password(password)
+    db.session.add(user)
+    db.session.commit()
+
+    token = create_access_token(
+        identity=user.id,
+        additional_claims={"role": public_role.name},
+    )
+    return jsonify({"access_token": token, "user": user.to_dict()}), 201
 
 
 @auth_bp.route("/login", methods=["POST"])
 def login():
-    """Sign in directly with email (no 6-digit OTP code)."""
+    """Authenticate with email + password and return a JWT."""
     data = request.get_json(silent=True) or {}
-    email = _normalise_email(data.get("email", ""))
-    if not _EMAIL_RE.match(email) or len(email) > 254:
-        return jsonify({"error": "Enter a valid email address."}), 400
+    email = (data.get("email") or "").strip().lower()
+    password = data.get("password") or ""
 
-    allowed_domains = current_app.config.get("ALLOWED_EMAIL_DOMAINS") or []
-    if allowed_domains:
-        domain = email.split("@", 1)[1]
-        if domain not in allowed_domains:
-            return jsonify({"error": "Email domain is not permitted."}), 403
+    user = User.query.filter_by(email=email).first()
+    if not user or not user.check_password(password):
+        return jsonify({"error": "Invalid email or password."}), 401
 
-    now = datetime.now(timezone.utc)
-    token = secrets.token_urlsafe(32)
-    token_hash = _hash_token(token)
-    session_expires = now + timedelta(days=SESSION_TTL_DAYS)
-    pool = get_pool()
-
-    with pool.connection() as conn:
-        with conn.transaction():
-            conn.execute(
-                """
-                INSERT INTO users (id, email, created_at)
-                VALUES (%s, %s, %s)
-                ON CONFLICT (email) DO NOTHING
-                """,
-                (str(uuid.uuid4()), email, now),
-            )
-            user_row = conn.execute(
-                "SELECT id, email FROM users WHERE email = %s",
-                (email,),
-            ).fetchone()
-            conn.execute(
-                """
-                INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)
-                VALUES (%s, %s, %s, %s, %s)
-                """,
-                (str(uuid.uuid4()), user_row["id"], token_hash, session_expires, now),
-            )
-
-    return (
-        jsonify(
-            {
-                "token": token,
-                "user": {
-                    "id": str(user_row["id"]),
-                    "email": user_row["email"],
-                },
-            }
-        ),
-        200,
+    token = create_access_token(
+        identity=user.id,
+        additional_claims={"role": user.role.name if user.role else "public"},
     )
-
-
-@auth_bp.route("/logout", methods=["POST"])
-@require_auth
-def logout():
-    pool = get_pool()
-    now = datetime.now(timezone.utc)
-    with pool.connection() as conn:
-        with conn.transaction():
-            conn.execute(
-                "UPDATE sessions SET revoked_at = %s WHERE id = %s",
-                (now, g.current_user["session_id"]),
-            )
-    return jsonify({"status": "logged_out"}), 200
+    return jsonify({"access_token": token, "user": user.to_dict()}), 200
 
 
 @auth_bp.route("/me", methods=["GET"])
-@require_auth
+@jwt_required()
 def me():
-    return jsonify({"user": {"id": g.current_user["id"], "email": g.current_user["email"]}}), 200
+    """Return the currently signed-in user profile."""
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "User not found"}), 401
+    return jsonify({"user": user.to_dict()}), 200
