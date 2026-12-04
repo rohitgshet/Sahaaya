@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SAHAAYA — Community Health Field Companion</title>
+  <link rel="stylesheet" href="/static/css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div class="app-shell">
+    <!-- Desktop Sidebar (1024px+) -->
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-brand">
+        <div class="brand-mark" aria-hidden="true">S</div>
+        <div>
+          <div class="brand-name">SAHAAYA</div>
+          <div class="brand-sub">Field Companion</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Main sections">
+        <a href="#/dashboard" class="nav-link" data-nav-section="dashboard">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+          <span>Dashboard</span>
+        </a>
+        <a href="#/households" class="nav-link" data-nav-section="households">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M12 3L2 12h3v8h6v-6h2v6h6v-8h3L12 3z"/></svg>
+          <span>Households</span>
+        </a>
+        <a href="#/patients" class="nav-link" data-nav-section="patients">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z"/></svg>
+          <span>Patients</span>
+        </a>
+        <a href="#/visits" class="nav-link" data-nav-section="visits">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M19 3h-1V1h-2v2H8V1H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V9h14v10zm-2-8H7v2h10v-2zm-4 4H7v2h6v-2z"/></svg>
+          <span>Visits</span>
+        </a>
+        <a href="#/followups" class="nav-link" data-nav-section="followups">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm1 11h-5v-2h3V6h2v7z"/></svg>
+          <span>Follow-ups</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-divider" role="separator"></div>
+      <div class="sidebar-group-label">Coming Soon</div>
+      <nav class="sidebar-nav sidebar-nav-secondary" aria-label="Upcoming modules">
+        <a href="#/referrals" class="nav-link" data-nav-section="referrals">
+          <span>Referrals</span>
+        </a>
+        <a href="#/education" class="nav-link" data-nav-section="education">
+          <span>Education</span>
+        </a>
+        <a href="#/reports" class="nav-link" data-nav-section="reports">
+          <span>Reports</span>
+        </a>
+      </nav>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-column">
+      <header class="app-header">
+        <div class="header-left">
+          <div class="header-brand-mobile">
+            <span class="brand-mark brand-mark-sm" aria-hidden="true">S</span>
+            <h1 class="app-title">SAHAAYA</h1>
+          </div>
+          <span class="demo-pill">Prototype: demonstration data only</span>
+        </div>
+        <div class="header-right">
+          <span
+            id="connection-badge"
+            class="connection-badge"
+            title="Live sync status will activate in Phase 2"
+          >
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>Local-first</span>
+          </span>
+        </div>
+      </header>
+
+      <main id="main-content" class="main-content" tabindex="-1">
+        <!-- Rendered client-side from IndexedDB -->
+      </main>
+    </div>
+  </div>
+
+  <!-- Mobile & Tablet Bottom Nav (< 1024px) -->
+  <nav class="bottom-nav" aria-label="Mobile navigation">
+    <a href="#/dashboard" class="bottom-nav-link" data-nav-section="dashboard">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+      <span>Home</span>
+    </a>
+    <a href="#/households" class="bottom-nav-link" data-nav-section="households">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M12 3L2 12h3v8h6v-6h2v6h6v-8h3L12 3z"/></svg>
+      <span>Homes</span>
+    </a>
+    <a href="#/patients" class="bottom-nav-link" data-nav-section="patients">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z"/></svg>
+      <span>Patients</span>
+    </a>
+    <a href="#/visits" class="bottom-nav-link" data-nav-section="visits">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M19 3h-1V1h-2v2H8V1H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V9h14v10zm-2-8H7v2h10v-2zm-4 4H7v2h6v-2z"/></svg>
+      <span>Visits</span>
+    </a>
+    <a href="#/followups" class="bottom-nav-link" data-nav-section="followups">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm1 11h-5v-2h3V6h2v7z"/></svg>
+      <span>Follow-ups</span>
+    </a>
+  </nav>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

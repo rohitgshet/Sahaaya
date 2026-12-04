@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Flask / SQLite instance
+instance/
+*.db
+*.sqlite
+*.sqlite3
+
+# Test & IDE artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+test-results/
+screenshots/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
