@@ -1,3 +1,7 @@
 // Runtime frontend configuration for SAHAAYA.
-// Update API_BASE_URL if the Flask API is hosted on a different origin.
-export const API_BASE_URL = "http://localhost:5000";
+// Uses localhost:5000 for local dev, or same-origin when deployed (e.g. Vercel).
+const isLocal =
+  typeof window !== "undefined" &&
+  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
+export const API_BASE_URL = isLocal ? "http://127.0.0.1:5000" : window.location.origin;

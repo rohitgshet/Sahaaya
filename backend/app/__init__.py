@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from flask import Flask, jsonify
 from flask_cors import CORS
@@ -19,7 +20,8 @@ def create_app(config_class=Config) -> Flask:
     app.config.from_object(config_class)
 
     Path(app.config["UPLOAD_FOLDER"]).mkdir(parents=True, exist_ok=True)
-    Path(app.instance_path).mkdir(parents=True, exist_ok=True)
+    if not os.environ.get("VERCEL"):
+        Path(app.instance_path).mkdir(parents=True, exist_ok=True)
 
     db.init_app(app)
     migrate.init_app(app, db)
@@ -69,7 +71,13 @@ def create_app(config_class=Config) -> Flask:
 
     with app.app_context():
         try:
-            if inspect(db.engine).has_table("authorities"):
+            if os.environ.get("VERCEL") and not app.config.get("TESTING"):
+                db.create_all()
+                from app.seed import load_authorities, seed_data
+
+                load_authorities(app.config["AUTHORITIES_PATH"])
+                seed_data()
+            elif inspect(db.engine).has_table("authorities"):
                 from app.seed import load_authorities
 
                 load_authorities(app.config["AUTHORITIES_PATH"])

@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BACKEND_DIR / ".env")
+IS_VERCEL = bool(os.environ.get("VERCEL"))
 
 
 class Config:
@@ -16,13 +17,17 @@ class Config:
     )
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(days=7)
 
-    SQLALCHEMY_DATABASE_URI = os.environ.get(
-        "DATABASE_URL",
-        f"sqlite:///{(BACKEND_DIR / 'instance' / 'sahaaya.db').as_posix()}",
+    _default_db = (
+        "sqlite:////tmp/sahaaya.db"
+        if IS_VERCEL
+        else f"sqlite:///{(BACKEND_DIR / 'instance' / 'sahaaya.db').as_posix()}"
     )
+    SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URL", _default_db)
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
-    UPLOAD_FOLDER = str(BACKEND_DIR / "uploads")
+    UPLOAD_FOLDER = (
+        "/tmp/sahaaya_uploads" if IS_VERCEL else str(BACKEND_DIR / "uploads")
+    )
     MAX_CONTENT_LENGTH = int(os.environ.get("MAX_CONTENT_LENGTH", str(15 * 1024 * 1024)))
     AUTHORITIES_PATH = os.environ.get(
         "AUTHORITIES_PATH", str(BACKEND_DIR / "config" / "authorities.json")
