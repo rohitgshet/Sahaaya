@@ -1,18 +1,25 @@
-# SAHAAYA Phase 2 — Offline & Sync Demo Guide
+# SAHAAYA — 3-Minute Hearing-Aid Demo Script
 
-1. **Start infrastructure**: `docker compose up -d` (Postgres on `5432`, Mailpit SMTP on `1025`, Mailpit Web UI on `http://localhost:8025`).
-2. **Start backend**: `cd backend && python run.py` (runs at `http://localhost:5000`).
-3. **Start frontend**: `cd frontend && python serve.py` (runs at `http://localhost:5173`).
-4. **Sign in**:
-   - Open `http://localhost:5173`
-   - Enter any email (e.g. `asha@example.org`) and click **Send 6-digit code**.
-   - Open Mailpit at `http://localhost:8025` to read the 6-digit code, then enter it to sign in.
-   - Click **Load demo data** on the dashboard.
-5. **Test offline mode**:
-   - Open Browser DevTools -> Network -> **Offline** (or disconnect Wi-Fi).
-   - Reload the page (`Ctrl+R`): the Service Worker serves the app shell from cache and IndexedDB loads all records immediately.
-   - Record a visit, edit a patient, or mark a follow-up done: the header badge updates to **Offline (N)** where `N` is the pending outbox count.
-6. **Test auto-sync & failure recovery**:
-   - Switch Network back to **Online**: the badge transitions **Syncing** -> **Synced**.
-   - Stop the backend (`Ctrl+C` in backend terminal) and click **Sync now** in **Settings & Sync**: badge shows **Sync failed** with zero local data loss.
-   - Restart the backend (`python run.py`) and click **Sync now** (or wait up to 30s): all pending changes sync cleanly.
+## Demo Flow
+1. **Sign in & Load Demo Data (0:00–0:30)**
+   - Open `http://localhost:5173`, sign in via **User Login** (`asha1@sahaaya.org` / `password123`), and click **Load demo data**.
+   - Point out the Dashboard: 6 households, 12 patients, 15 visits, 2 demo issues (`ISS-0001` resolved, `ISS-0002` review overdue).
+2. **Capture Hearing-Aid Issue Offline (0:30–1:30)**
+   - Open **Patients → Savitri Bai → Report an issue** (3 taps).
+   - Select **Hearing aid** + **Broken**, attach a photo (note the privacy hint: *"Photograph the device only. Avoid faces..."* and automatic client-side EXIF/GPS stripping).
+   - Point out the deterministic auto-written letter (withholds patient name by default).
+   - Switch DevTools to **Offline**, check **Patient agreed to share**, and click **Submit & queue dispatch**. Reload the page offline — everything persists and the header shows **Offline (N)**.
+3. **Sync, Escalate & Resolve (1:30–2:30)**
+   - Switch back **Online** and click **Sync now** in Settings: records sync, JPEG uploads, and 1 email is dispatched (`Reply-To: asha1@sahaaya.org`).
+   - Open the issue, log **Acknowledged**, then click **Escalate to Level 2** to send an escalation to the Level 2 authority.
+   - Click **Mark resolved**, enter a resolution note, check **Patient confirmed the problem is solved**, and save.
+4. **Reports & Offline CSV Export (2:30–3:00)**
+   - Open **Reports**, show live offline issue/visit metrics, and click **Export Issues CSV**.
+
+## Judging Criteria Mapping & Q&A
+- **Admin burden**: Deterministic auto-written letter + one-flow case tracking eliminates manual paperwork.
+- **Offline reliability**: Atomic IndexedDB + outbox + `op_id` idempotency guarantees exactly-once email dispatch.
+- **Privacy**: Explicit consent gate, patient name withheld by default, canvas JPEG re-encoding strips EXIF GPS, allowlisted authorities only.
+- **Workflow fit**: 3–4 taps from Patient to Issue; health worker bridges the patient and authority.
+- **Q: "What if the authority never replies?"** → `review_date` surfaces overdue cases on the Dashboard's *Needs attention today* list for one-tap escalation to the next level.
+- **Q: "Who verifies it was solved?"** → The **Mark resolved** flow requires a resolution note and explicit **Patient confirmed the problem is solved** confirmation.
