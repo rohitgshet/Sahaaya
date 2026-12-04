@@ -27,7 +27,7 @@ class SahaayaStaticHandler(SimpleHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         self.send_header(
             "Content-Security-Policy",
-            f"default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' {API_ORIGIN} http://127.0.0.1:5000",
+            f"default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' {API_ORIGIN} http://127.0.0.1:5000",
         )
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
