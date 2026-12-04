@@ -82,7 +82,7 @@ def register():
 
 @auth_bp.route("/login", methods=["POST"])
 def login():
-    """Authenticate with email + password and return a JWT."""
+    """User login (ASHA workers and Public users). Rejects admin/supervisor accounts."""
     data = request.get_json(silent=True) or {}
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
@@ -91,9 +91,51 @@ def login():
     if not user or not user.check_password(password):
         return jsonify({"error": "Invalid email or password."}), 401
 
+    role_name = user.role.name if user.role else "public"
+    if role_name == "supervisor":
+        return (
+            jsonify(
+                {
+                    "error": "Supervisor/Admin accounts must sign in through Admin Login.",
+                    "code": "USE_ADMIN_LOGIN",
+                }
+            ),
+            403,
+        )
+
     token = create_access_token(
         identity=user.id,
-        additional_claims={"role": user.role.name if user.role else "public"},
+        additional_claims={"role": role_name},
+    )
+    return jsonify({"access_token": token, "user": user.to_dict()}), 200
+
+
+@auth_bp.route("/admin/login", methods=["POST"])
+def admin_login():
+    """Separate Admin/Supervisor login endpoint."""
+    data = request.get_json(silent=True) or {}
+    email = (data.get("email") or "").strip().lower()
+    password = data.get("password") or ""
+
+    user = User.query.filter_by(email=email).first()
+    if not user or not user.check_password(password):
+        return jsonify({"error": "Invalid admin email or password."}), 401
+
+    role_name = user.role.name if user.role else ""
+    if role_name != "supervisor":
+        return (
+            jsonify(
+                {
+                    "error": "Admin access required. Please use User Login.",
+                    "code": "ADMIN_REQUIRED",
+                }
+            ),
+            403,
+        )
+
+    token = create_access_token(
+        identity=user.id,
+        additional_claims={"role": role_name},
     )
     return jsonify({"access_token": token, "user": user.to_dict()}), 200
 

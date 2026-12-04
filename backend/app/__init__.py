@@ -32,9 +32,13 @@ def create_app(config_class=Config) -> Flask:
 
     from app.areas import areas_bp
     from app.auth import auth_bp
+    from app.issues import issues_bp
+    from app.sync import sync_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(areas_bp)
+    app.register_blueprint(issues_bp)
+    app.register_blueprint(sync_bp)
 
     @app.route("/api/health", methods=["GET"])
     def health():
