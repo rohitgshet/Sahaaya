@@ -3,6 +3,7 @@ from flask import Flask, jsonify
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
 from flask_migrate import Migrate
+from sqlalchemy import inspect
 from werkzeug.exceptions import HTTPException
 
 from app.config import Config
@@ -37,15 +38,25 @@ def create_app(config_class=Config) -> Flask:
 
     @app.route("/api/health", methods=["GET"])
     def health():
-        return jsonify({"status": "ok", "phase": 1}), 200
+        return jsonify({"status": "ok", "phase": 3}), 200
 
     @app.cli.command("seed")
     def seed_command():
-        """Seed roles, areas, supervisor, ASHA workers, and public user."""
-        from app.seed import seed_data
+        """Seed roles, areas, authorities, supervisor, ASHA workers, and public user."""
+        from app.seed import load_authorities, seed_data
 
+        auth_count = load_authorities(app.config["AUTHORITIES_PATH"])
         counts = seed_data()
-        print(f"Seeded: {counts}")
+        print(f"Seeded: {counts}, authorities: {auth_count}")
+
+    with app.app_context():
+        try:
+            if inspect(db.engine).has_table("authorities"):
+                from app.seed import load_authorities
+
+                load_authorities(app.config["AUTHORITIES_PATH"])
+        except Exception:
+            pass
 
     @app.errorhandler(HTTPException)
     def handle_http_err(err: HTTPException):
