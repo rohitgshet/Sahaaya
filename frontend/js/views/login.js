@@ -1,9 +1,8 @@
 import {
   getSession,
   isAuthRequired,
-  requestOtpCode,
+  loginWithEmail,
   setSession,
-  verifyOtpCode,
 } from "../api.js";
 import { setActiveDbUser } from "../db.js";
 import { navigate } from "../router.js";
@@ -16,31 +15,22 @@ export async function renderLogin({ onSignedIn } = {}) {
   const reauthMode = isAuthRequired() && Boolean(existingSession);
 
   const state = {
-    step: "email",
     email: existingSession?.email || "",
-    code: "",
     error: "",
     busy: false,
-    countdown: 0,
   };
 
-  let timerId = null;
-  const startCountdown = () => {
-    if (timerId) clearInterval(timerId);
-    state.countdown = 60;
-    timerId = setInterval(() => {
-      state.countdown = Math.max(0, state.countdown - 1);
-      const btn = document.getElementById("resend-code-btn");
-      if (btn) {
-        btn.disabled = state.countdown > 0 || state.busy;
-        btn.textContent =
-          state.countdown > 0 ? `Resend code (${state.countdown}s)` : "Resend code";
-      }
-      if (state.countdown === 0 && timerId) {
-        clearInterval(timerId);
-        timerId = null;
-      }
-    }, 1000);
+  const enterLocally = async (email) => {
+    const clean = cleanText(email).toLowerCase() || "local@sahaaya.app";
+    const localId = `local-${btoa(clean).replace(/[^a-zA-Z0-9]/g, "").slice(0, 16) || "user"}`;
+    setActiveDbUser(localId);
+    setSession({
+      token: "local-offline-token",
+      user_id: localId,
+      email: clean,
+    });
+    showToast("Opened in local offline mode.", "info");
+    navigate("#/dashboard");
   };
 
   const draw = () => {
@@ -66,187 +56,83 @@ export async function renderLogin({ onSignedIn } = {}) {
         )
       : null;
 
-    let cardBody;
-    if (state.step === "email") {
-      const emailInput = el("input", {
-        id: "login-email",
-        type: "email",
-        className: "input",
-        value: state.email,
-        placeholder: "worker@example.org",
-        autocomplete: "email",
-        required: true,
-        onInput: (e) => {
-          state.email = e.target.value;
-        },
-      });
+    const emailInput = el("input", {
+      id: "login-email",
+      type: "email",
+      className: "input",
+      value: state.email,
+      placeholder: "worker@example.org",
+      autocomplete: "email",
+      required: true,
+      onInput: (e) => {
+        state.email = e.target.value;
+      },
+    });
 
-      cardBody = el(
-        "form",
-        {
-          className: "form-stack",
-          noValidate: true,
-          onSubmit: async (e) => {
-            e.preventDefault();
-            const email = cleanText(state.email).toLowerCase();
-            if (!email || !email.includes("@")) {
-              state.error = "Enter a valid email address.";
-              draw();
-              return;
-            }
-            state.busy = true;
-            state.error = "";
+    const form = el(
+      "form",
+      {
+        className: "form-stack",
+        noValidate: true,
+        onSubmit: async (e) => {
+          e.preventDefault();
+          const email = cleanText(state.email).toLowerCase();
+          if (!email || !email.includes("@")) {
+            state.error = "Enter a valid email address.";
             draw();
-            try {
-              await requestOtpCode(email);
-              state.email = email;
-              state.step = "code";
-              state.code = "";
-              state.busy = false;
-              draw();
-              startCountdown();
-              showToast("6-digit verification code sent.", "success");
-            } catch (err) {
-              state.busy = false;
-              state.error = err.message || "Could not send code.";
-              draw();
+            return;
+          }
+          state.busy = true;
+          state.error = "";
+          draw();
+          try {
+            const res = await loginWithEmail(email);
+            setActiveDbUser(res.user.id);
+            setSession({
+              token: res.token,
+              user_id: res.user.id,
+              email: res.user.email,
+            });
+            showToast("Signed in.", "success");
+            if (typeof onSignedIn === "function") {
+              await onSignedIn(res.user);
             }
-          },
+            navigate("#/dashboard");
+          } catch (err) {
+            state.busy = false;
+            state.error =
+              err.message ||
+              "Could not reach the server. You can continue locally below.";
+            draw();
+          }
         },
-        formField({
-          id: "login-email",
-          label: "Email address",
-          input: emailInput,
-          required: true,
-          hint: "We will send a 6-digit one-time code. No password needed.",
-        }),
+      },
+      formField({
+        id: "login-email",
+        label: "Email address",
+        input: emailInput,
+        required: true,
+        hint: "Direct email sign-in (no verification code needed).",
+      }),
+      el(
+        "div",
+        { className: "row-wrap" },
         el(
           "button",
           { type: "submit", className: "btn btn-primary", disabled: state.busy },
-          state.busy ? "Sending code…" : "Send 6-digit code"
-        )
-      );
-    } else {
-      const codeInput = el("input", {
-        id: "login-code",
-        type: "text",
-        inputmode: "numeric",
-        pattern: "[0-9]{6}",
-        maxlength: "6",
-        autocomplete: "one-time-code",
-        className: "input otp-input",
-        value: state.code,
-        placeholder: "000000",
-        required: true,
-        onInput: (e) => {
-          state.code = e.target.value.replace(/\D/g, "").slice(0, 6);
-          e.target.value = state.code;
-        },
-      });
-
-      cardBody = el(
-        "form",
-        {
-          className: "form-stack",
-          noValidate: true,
-          onSubmit: async (e) => {
-            e.preventDefault();
-            if (!/^\d{6}$/.test(state.code)) {
-              state.error = "Enter the 6-digit code from your email.";
-              draw();
-              return;
-            }
-            state.busy = true;
-            state.error = "";
-            draw();
-            try {
-              const res = await verifyOtpCode(state.email, state.code);
-              if (timerId) clearInterval(timerId);
-              setActiveDbUser(res.user.id);
-              setSession({
-                token: res.token,
-                user_id: res.user.id,
-                email: res.user.email,
-              });
-              showToast("Signed in.", "success");
-              if (typeof onSignedIn === "function") {
-                await onSignedIn(res.user);
-              }
-              navigate("#/dashboard");
-            } catch (err) {
-              state.busy = false;
-              state.error = err.message || "Verification failed.";
-              draw();
-            }
-          },
-        },
-        el(
-          "p",
-          { className: "page-subtitle" },
-          `Code sent to ${state.email}`
+          state.busy ? "Signing in…" : "Sign in"
         ),
-        formField({
-          id: "login-code",
-          label: "6-digit verification code",
-          input: codeInput,
-          required: true,
-        }),
         el(
-          "div",
-          { className: "row-wrap" },
-          el(
-            "button",
-            { type: "submit", className: "btn btn-primary", disabled: state.busy },
-            state.busy ? "Verifying…" : "Verify & Sign in"
-          ),
-          el(
-            "button",
-            {
-              id: "resend-code-btn",
-              type: "button",
-              className: "btn btn-secondary",
-              disabled: state.countdown > 0 || state.busy,
-              onClick: async () => {
-                state.busy = true;
-                state.error = "";
-                draw();
-                try {
-                  await requestOtpCode(state.email);
-                  state.busy = false;
-                  draw();
-                  startCountdown();
-                  showToast("New code sent.", "success");
-                } catch (err) {
-                  state.busy = false;
-                  state.error = err.message || "Could not resend code.";
-                  draw();
-                }
-              },
-            },
-            state.countdown > 0 ? `Resend code (${state.countdown}s)` : "Resend code"
-          ),
-          el(
-            "button",
-            {
-              type: "button",
-              className: "btn btn-ghost",
-              onClick: () => {
-                if (timerId) clearInterval(timerId);
-                state.step = "email";
-                state.error = "";
-                draw();
-              },
-            },
-            "Change email"
-          )
+          "button",
+          {
+            type: "button",
+            className: "btn btn-secondary",
+            onClick: () => enterLocally(state.email),
+          },
+          "Continue locally (offline)"
         )
-      );
-
-      setTimeout(() => {
-        const elInput = document.getElementById("login-code");
-        if (elInput) elInput.focus();
-      }, 20);
-    }
+      )
+    );
 
     container.replaceChildren(
       el(
@@ -262,20 +148,16 @@ export async function renderLogin({ onSignedIn } = {}) {
             el(
               "p",
               { className: "page-subtitle" },
-              "Passwordless email code sign-in for syncing your field records."
+              "Enter your email to sign in, or continue locally offline."
             )
           ),
           notice,
           errBanner,
-          cardBody
+          form
         )
       )
     );
   };
 
   draw();
-
-  return () => {
-    if (timerId) clearInterval(timerId);
-  };
 }

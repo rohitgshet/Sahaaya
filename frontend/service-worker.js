@@ -1,7 +1,7 @@
 /* SAHAAYA Phase 2 Service Worker (generated precache list via tools/build_precache.py) */
 
 // PRECACHE_START
-const CACHE_NAME = "sahaaya-v7f33899c32a1";
+const CACHE_NAME = "sahaaya-v97e063e63439";
 const PRECACHE_URLS = [
   "/",
   "/config.js",

@@ -109,19 +109,11 @@ export async function checkHealth() {
   return apiFetch("/api/health", { skipAuth: true });
 }
 
-export async function requestOtpCode(email) {
-  return apiFetch("/api/auth/request-code", {
+export async function loginWithEmail(email) {
+  return apiFetch("/api/auth/login", {
     method: "POST",
     skipAuth: true,
     body: JSON.stringify({ email }),
-  });
-}
-
-export async function verifyOtpCode(email, code) {
-  return apiFetch("/api/auth/verify", {
-    method: "POST",
-    skipAuth: true,
-    body: JSON.stringify({ email, code }),
   });
 }
 

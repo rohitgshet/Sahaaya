@@ -92,13 +92,10 @@ def test_phase2_full_offline_sync_auth_and_isolation():
             context = browser.new_context(viewport={"width": 1280, "height": 800})
             page = context.new_page()
 
-            # 1. Login via real email OTP from Mailpit
+            # 1. Direct email login (no 6-digit OTP)
             page.goto(FRONTEND_URL, wait_until="networkidle")
             page.fill("#login-email", user_a)
-            page.click("button:has-text('Send 6-digit code')")
-            code_a = _read_otp_from_mailpit(user_a)
-            page.fill("#login-code", code_a)
-            page.click("button:has-text('Verify & Sign in')")
+            page.click("button[type='submit']:has-text('Sign in')")
 
             # 2. Load demo data and verify dashboard
             page.wait_for_selector("button:has-text('Load demo data')")
@@ -179,10 +176,7 @@ def test_phase2_full_offline_sync_auth_and_isolation():
             page2 = context2.new_page()
             page2.goto(FRONTEND_URL, wait_until="networkidle")
             page2.fill("#login-email", user_b)
-            page2.click("button:has-text('Send 6-digit code')")
-            code_b = _read_otp_from_mailpit(user_b)
-            page2.fill("#login-code", code_b)
-            page2.click("button:has-text('Verify & Sign in')")
+            page2.click("button[type='submit']:has-text('Sign in')")
             page2.wait_for_selector("text=No local records yet")
             context2.close()
             browser.close()

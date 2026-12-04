@@ -1,11 +1,7 @@
-import json
-import re
-import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
 
-from app.auth import _hash_otp, _hash_token
+from app.auth import _hash_token
 
 
 def _create_user_session(pg_app, email: str) -> tuple[str, str]:
@@ -46,38 +42,17 @@ def test_protected_routes_require_auth(client):
         assert resp.status_code == 401, f"{method} {path} did not return 401"
 
 
-def test_otp_smtp_delivery_via_mailpit_and_login_flow(client):
+def test_direct_email_login_and_logout_flow(client):
     email = f"worker-{uuid.uuid4().hex[:6]}@example.org"
-    resp = client.post("/api/auth/request-code", json={"email": email})
+    resp = client.post("/api/auth/login", json={"email": email})
     assert resp.status_code == 200
-    assert "6-digit" in resp.get_json()["message"]
+    data = resp.get_json()
+    token = data["token"]
+    assert data["user"]["email"] == email
 
-    # Read delivered message from Mailpit HTTP API
-    with urllib.request.urlopen("http://localhost:8025/api/v1/messages") as r:
-        data = json.loads(r.read().decode("utf-8"))
-
-    matching = [
-        m for m in data.get("messages", [])
-        if any(email in addr.get("Address", "") for addr in m.get("To", []))
-    ]
-    assert matching, "Expected OTP email in Mailpit"
-    msg_id = matching[0]["ID"]
-    with urllib.request.urlopen(f"http://localhost:8025/api/v1/message/{msg_id}") as r:
-        msg_detail = json.loads(r.read().decode("utf-8"))
-
-    match = re.search(r"\b(\d{6})\b", msg_detail.get("Text", ""))
-    assert match, "6-digit OTP not found in Mailpit email body"
-    code = match.group(1)
-
-    # Verify succeeds
-    v_resp = client.post("/api/auth/verify", json={"email": email, "code": code})
-    assert v_resp.status_code == 200
-    token = v_resp.get_json()["token"]
-    assert v_resp.get_json()["user"]["email"] == email
-
-    # Single use: reusing same code fails
-    reuse_resp = client.post("/api/auth/verify", json={"email": email, "code": code})
-    assert reuse_resp.status_code == 401
+    # Invalid email returns 400
+    bad_resp = client.post("/api/auth/login", json={"email": "not-an-email"})
+    assert bad_resp.status_code == 400
 
     # /api/auth/me works, logout revokes
     me_resp = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
@@ -86,60 +61,6 @@ def test_otp_smtp_delivery_via_mailpit_and_login_flow(client):
     assert out_resp.status_code == 200
     me_after = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me_after.status_code == 401
-
-
-def test_otp_expiry_max_attempts_and_rate_limit(client, pg_app):
-    email = "limits@example.org"
-    pool = pg_app.extensions["pg_pool"]
-
-    # Insert an expired OTP
-    with pg_app.app_context():
-        expired_hash = _hash_otp(email, "123456")
-    with pool.connection() as conn:
-        with conn.transaction():
-            conn.execute(
-                """
-                INSERT INTO otp_codes (id, email, code_hash, attempts, expires_at)
-                VALUES (%s, %s, %s, 0, %s)
-                """,
-                (str(uuid.uuid4()), email, expired_hash, datetime.now(timezone.utc) - timedelta(minutes=1)),
-            )
-    exp_resp = client.post("/api/auth/verify", json={"email": email, "code": "123456"})
-    assert exp_resp.status_code == 401
-
-    # Insert fresh OTP and test 5 wrong attempts invalidation
-    with pg_app.app_context():
-        valid_hash = _hash_otp(email, "654321")
-    with pool.connection() as conn:
-        with conn.transaction():
-            conn.execute(
-                """
-                INSERT INTO otp_codes (id, email, code_hash, attempts, expires_at)
-                VALUES (%s, %s, %s, 0, %s)
-                """,
-                (str(uuid.uuid4()), email, valid_hash, datetime.now(timezone.utc) + timedelta(minutes=10)),
-            )
-    for _ in range(5):
-        r = client.post("/api/auth/verify", json={"email": email, "code": "000000"})
-        assert r.status_code == 401
-    # Even the right code now fails because code was invalidated after 5 attempts
-    after_resp = client.post("/api/auth/verify", json={"email": email, "code": "654321"})
-    assert after_resp.status_code == 401
-
-    # Rate limit: 3 requests per 15 min per email
-    with patch("app.auth._send_otp_email", return_value=None):
-        for i in range(3):
-            ok_r = client.post("/api/auth/request-code", json={"email": "rl@example.org"})
-            assert ok_r.status_code == 200
-        blocked = client.post("/api/auth/request-code", json={"email": "rl@example.org"})
-        assert blocked.status_code == 429
-
-
-def test_smtp_failure_returns_503(client):
-    with patch("app.auth._send_otp_email", side_effect=OSError("Connection refused")):
-        resp = client.post("/api/auth/request-code", json={"email": "fail@example.org"})
-        assert resp.status_code == 503
-        assert resp.get_json()["code"] == "SMTP_UNAVAILABLE"
 
 
 def test_seed_idempotent_and_tenant_isolation(client, pg_app):
