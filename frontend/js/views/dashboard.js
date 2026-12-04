@@ -1,6 +1,8 @@
+import { getSession, isAuthRequired, seedDemoData } from "../api.js";
 import { listActive, subscribeRepo, updateRecord } from "../repo.js";
 import { navigate } from "../router.js";
 import { computeFollowUpStatus, FOLLOWUP_STATUS, getFollowUpStatusMeta } from "../status.js";
+import { syncNow } from "../sync.js";
 import { emptyState, icon, loadingState, showToast, statusBadge } from "../ui.js";
 import { el, formatDisplayDate, localToday } from "../utils.js";
 
@@ -52,10 +54,64 @@ export async function renderDashboard() {
         .sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""))
         .slice(0, 5);
 
+      const authBanner = isAuthRequired()
+        ? el(
+            "div",
+            { className: "alert-box alert-warning" },
+            icon("alert", 18),
+            el("span", {}, "Sign in again to sync your changes."),
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-secondary btn-sm",
+                onClick: () => navigate("#/login"),
+              },
+              "Sign in"
+            )
+          )
+        : null;
+
+      const demoPrompt =
+        households.length === 0 && getSession()
+          ? el(
+              "div",
+              { className: "card row-wrap", style: "justify-content:space-between;" },
+              el(
+                "div",
+                {},
+                el("h3", { className: "section-title" }, "No local records yet"),
+                el(
+                  "p",
+                  { className: "state-text" },
+                  "Load fictional demonstration households, patients, visits, and follow-ups for your account, or add your own."
+                )
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-primary",
+                  onClick: async () => {
+                    try {
+                      await seedDemoData();
+                      await syncNow({ manual: true });
+                      showToast("Demo data loaded.", "success");
+                    } catch (err) {
+                      showToast(err.message || "Could not load demo data.", "error");
+                    }
+                  },
+                },
+                "Load demo data"
+              )
+            )
+          : null;
+
       const page = el(
         "div",
         { className: "stack" },
-        // Header & Quick Actions
+        authBanner,
+        demoPrompt,
         el(
           "div",
           { className: "page-header" },
@@ -63,11 +119,7 @@ export async function renderDashboard() {
             "div",
             {},
             el("h2", { className: "page-title" }, "Field Dashboard"),
-            el(
-              "p",
-              { className: "page-subtitle" },
-              `Today: ${formatDisplayDate(today)}`
-            )
+            el("p", { className: "page-subtitle" }, `Today: ${formatDisplayDate(today)}`)
           ),
           el(
             "div",
@@ -105,7 +157,6 @@ export async function renderDashboard() {
           )
         ),
 
-        // Stats Grid
         el(
           "section",
           { className: "stats-grid", "aria-label": "Summary statistics" },
@@ -124,20 +175,15 @@ export async function renderDashboard() {
           )
         ),
 
-        // Two-column main sections
         el(
           "div",
           { className: "dashboard-columns" },
-          // Needs Attention Today
           el(
             "section",
             { className: "card" },
             el("h3", { className: "section-title" }, "Needs attention today"),
             needsAttention.length === 0
-              ? emptyState(
-                  "All caught up",
-                  "No overdue or due-today follow-ups right now."
-                )
+              ? emptyState("All caught up", "No overdue or due-today follow-ups right now.")
               : el(
                   "div",
                   { className: "list-stack" },
@@ -162,9 +208,7 @@ export async function renderDashboard() {
                             { className: "list-item-title" },
                             patient ? patient.full_name : "Unknown patient"
                           ),
-                          hh
-                            ? el("span", { className: "code-pill" }, hh.household_code)
-                            : null
+                          hh ? el("span", { className: "code-pill" }, hh.household_code) : null
                         ),
                         el(
                           "p",
@@ -209,7 +253,6 @@ export async function renderDashboard() {
                 )
           ),
 
-          // Recent Activity
           el(
             "section",
             { className: "card" },

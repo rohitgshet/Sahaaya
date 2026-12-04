@@ -1,15 +1,31 @@
 /* SAHAAYA Phase 2 Service Worker (generated precache list via tools/build_precache.py) */
 
 // PRECACHE_START
-const CACHE_NAME = "sahaaya-v2-initial";
+const CACHE_NAME = "sahaaya-v7f33899c32a1";
 const PRECACHE_URLS = [
   "/",
-  "/index.html",
-  "/manifest.json",
   "/config.js",
   "/css/styles.css",
   "/icons/icon-192.svg",
-  "/icons/icon-512.svg"
+  "/icons/icon-512.svg",
+  "/index.html",
+  "/js/api.js",
+  "/js/app.js",
+  "/js/db.js",
+  "/js/repo.js",
+  "/js/router.js",
+  "/js/status.js",
+  "/js/sync.js",
+  "/js/ui.js",
+  "/js/utils.js",
+  "/js/views/dashboard.js",
+  "/js/views/followups.js",
+  "/js/views/households.js",
+  "/js/views/login.js",
+  "/js/views/patients.js",
+  "/js/views/settings.js",
+  "/js/views/visits.js",
+  "/manifest.json"
 ];
 // PRECACHE_END
 

@@ -166,12 +166,68 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.75rem;
-  font-weight: 600;
+  min-height: 36px;
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
   color: var(--color-primary);
   background: var(--color-primary-soft);
-  padding: 5px 10px;
+  padding: 5px 12px;
   border-radius: 999px;
+  cursor: pointer;
+}
+
+.connection-badge.is-offline {
+  color: var(--color-text-muted);
+  background: #E2E8F0;
+}
+
+.connection-badge.is-offline .status-dot {
+  background: var(--color-text-muted);
+}
+
+.connection-badge.is-syncing {
+  color: var(--color-info);
+  background: var(--color-info-bg);
+}
+
+.connection-badge.is-syncing .status-dot {
+  background: var(--color-info);
+}
+
+.connection-badge.is-failed,
+.connection-badge.is-auth-required {
+  color: var(--color-danger);
+  background: var(--color-danger-bg);
+}
+
+.connection-badge.is-failed .status-dot,
+.connection-badge.is-auth-required .status-dot {
+  background: var(--color-danger);
+}
+
+.auth-wrap {
+  max-width: 440px;
+  margin: 24px auto;
+}
+
+.otp-input {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: 0.35em;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.privacy-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.92rem;
+  color: var(--color-text-muted);
 }
 
 .status-dot {

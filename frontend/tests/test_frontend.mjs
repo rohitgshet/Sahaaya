@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { computeFollowUpStatus, FOLLOWUP_STATUS } from "../app/static/js/status.js";
-import { isFarFuture, localToday, nextHouseholdCode } from "../app/static/js/utils.js";
+import { computeFollowUpStatus, FOLLOWUP_STATUS } from "../js/status.js";
+import { isFarFuture, localToday, nextHouseholdCode } from "../js/utils.js";
 
 test("computeFollowUpStatus handles overdue, due_today, upcoming, and completed", () => {
   const today = "2026-12-04";
