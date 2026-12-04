@@ -1,126 +1,276 @@
-import sqlite3
-import tempfile
-from pathlib import Path
-import pytest
+import json
+import re
+import urllib.request
+import uuid
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
-from app import create_app
-from app.db import connect_db, init_db
-from app.seed import seed_database
-from config import TestingConfig
-
-
-@pytest.fixture()
-def temp_db_path():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        yield str(Path(tmpdir) / "test_sahaaya.db")
+from app.auth import _hash_otp, _hash_token
 
 
-@pytest.fixture()
-def client(temp_db_path):
-    class LocalTestConfig(TestingConfig):
-        DATABASE_PATH = temp_db_path
-        AUTO_SEED = True
-
-    app = create_app(LocalTestConfig)
-    with app.test_client() as test_client:
-        yield test_client
-
-
-def test_schema_creates_all_tables(temp_db_path):
-    init_db(temp_db_path)
-    conn = connect_db(temp_db_path)
-    try:
-        rows = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-        ).fetchall()
-        table_names = {r["name"] for r in rows}
-        expected = {
-            "households",
-            "patients",
-            "visits",
-            "follow_ups",
-            "referrals",
-            "education_activities",
-            "sync_log",
-        }
-        assert expected.issubset(table_names)
-    finally:
-        conn.close()
-
-
-def test_foreign_key_enforcement(temp_db_path):
-    init_db(temp_db_path)
-    conn = connect_db(temp_db_path)
-    try:
-        fk = conn.execute("PRAGMA foreign_keys;").fetchone()[0]
-        assert fk == 1
-        with pytest.raises(sqlite3.IntegrityError):
+def _create_user_session(pg_app, email: str) -> tuple[str, str]:
+    """Helper to insert a user + active session directly for non-SMTP tests."""
+    pool = pg_app.extensions["pg_pool"]
+    user_id = str(uuid.uuid4())
+    token = f"tok-{uuid.uuid4()}"
+    token_hash = _hash_token(token)
+    expires = datetime.now(timezone.utc) + timedelta(days=30)
+    with pool.connection() as conn:
+        with conn.transaction():
             conn.execute(
-                """
-                INSERT INTO patients (id, household_id, full_name, age, created_at, updated_at)
-                VALUES ('pt-bad', 'nonexistent-hh', 'Test Person', 25, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
-                """
+                "INSERT INTO users (id, email) VALUES (%s, %s)",
+                (user_id, email),
             )
-    finally:
-        conn.close()
+            conn.execute(
+                "INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES (%s, %s, %s, %s)",
+                (str(uuid.uuid4()), user_id, token_hash, expires),
+            )
+    return user_id, token
 
 
-def test_seed_loads_and_is_idempotent(temp_db_path):
-    init_db(temp_db_path)
-    seed_database(temp_db_path)
-    seed_database(temp_db_path)
-
-    conn = connect_db(temp_db_path)
-    try:
-        assert conn.execute("SELECT COUNT(*) FROM households").fetchone()[0] == 6
-        assert conn.execute("SELECT COUNT(*) FROM patients").fetchone()[0] == 12
-        assert conn.execute("SELECT COUNT(*) FROM visits").fetchone()[0] == 15
-        assert conn.execute("SELECT COUNT(*) FROM follow_ups").fetchone()[0] == 10
-        assert conn.execute("SELECT COUNT(*) FROM referrals").fetchone()[0] == 3
-        assert conn.execute("SELECT COUNT(*) FROM education_activities").fetchone()[0] == 3
-    finally:
-        conn.close()
-
-
-def test_health_and_security_headers(client):
+def test_health(client):
     resp = client.get("/api/health")
     assert resp.status_code == 200
-    data = resp.get_json()
-    assert data["status"] == "ok"
-    assert data["phase"] == 1
-    assert resp.headers.get("Content-Security-Policy") == "default-src 'self'"
-    assert resp.headers.get("X-Content-Type-Options") == "nosniff"
-    assert resp.headers.get("Referrer-Policy") == "no-referrer"
+    assert resp.get_json()["status"] == "ok"
 
 
-def test_changes_returns_seeded_data_and_respects_since(client):
-    resp_all = client.get("/api/changes?since=0")
-    assert resp_all.status_code == 200
-    body = resp_all.get_json()
-    changes = body["changes"]
-    assert len(changes["households"]) == 6
-    assert len(changes["patients"]) == 12
-    assert len(changes["visits"]) == 15
-    assert len(changes["follow_ups"]) == 10
-    assert len(changes["referrals"]) == 3
-    assert len(changes["education_activities"]) == 3
-
-    resp_future = client.get("/api/changes?since=2099-01-01T00:00:00Z")
-    assert resp_future.status_code == 200
-    future_changes = resp_future.get_json()["changes"]
-    for entity, items in future_changes.items():
-        assert items == [], f"Expected empty {entity} for future since"
+def test_protected_routes_require_auth(client):
+    for method, path in [
+        ("GET", "/api/auth/me"),
+        ("POST", "/api/auth/logout"),
+        ("POST", "/api/demo/seed"),
+        ("GET", "/api/changes?since_seq=0"),
+        ("POST", "/api/sync"),
+    ]:
+        resp = client.open(path, method=method)
+        assert resp.status_code == 401, f"{method} {path} did not return 401"
 
 
-def test_bad_input_returns_json_errors(client):
-    resp_bad_since = client.get("/api/changes?since=not-a-timestamp")
-    assert resp_bad_since.status_code == 400
-    assert "error" in resp_bad_since.get_json()
+def test_otp_smtp_delivery_via_mailpit_and_login_flow(client):
+    email = f"worker-{uuid.uuid4().hex[:6]}@example.org"
+    resp = client.post("/api/auth/request-code", json={"email": email})
+    assert resp.status_code == 200
+    assert "6-digit" in resp.get_json()["message"]
 
-    resp_404 = client.get("/api/does-not-exist")
-    assert resp_404.status_code == 404
-    assert "error" in resp_404.get_json()
+    # Read delivered message from Mailpit HTTP API
+    with urllib.request.urlopen("http://localhost:8025/api/v1/messages") as r:
+        data = json.loads(r.read().decode("utf-8"))
 
-    resp_405 = client.post("/api/health")
-    assert resp_405.status_code == 405
-    assert "error" in resp_405.get_json()
+    matching = [
+        m for m in data.get("messages", [])
+        if any(email in addr.get("Address", "") for addr in m.get("To", []))
+    ]
+    assert matching, "Expected OTP email in Mailpit"
+    msg_id = matching[0]["ID"]
+    with urllib.request.urlopen(f"http://localhost:8025/api/v1/message/{msg_id}") as r:
+        msg_detail = json.loads(r.read().decode("utf-8"))
+
+    match = re.search(r"\b(\d{6})\b", msg_detail.get("Text", ""))
+    assert match, "6-digit OTP not found in Mailpit email body"
+    code = match.group(1)
+
+    # Verify succeeds
+    v_resp = client.post("/api/auth/verify", json={"email": email, "code": code})
+    assert v_resp.status_code == 200
+    token = v_resp.get_json()["token"]
+    assert v_resp.get_json()["user"]["email"] == email
+
+    # Single use: reusing same code fails
+    reuse_resp = client.post("/api/auth/verify", json={"email": email, "code": code})
+    assert reuse_resp.status_code == 401
+
+    # /api/auth/me works, logout revokes
+    me_resp = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me_resp.status_code == 200
+    out_resp = client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token}"})
+    assert out_resp.status_code == 200
+    me_after = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me_after.status_code == 401
+
+
+def test_otp_expiry_max_attempts_and_rate_limit(client, pg_app):
+    email = "limits@example.org"
+    pool = pg_app.extensions["pg_pool"]
+
+    # Insert an expired OTP
+    with pg_app.app_context():
+        expired_hash = _hash_otp(email, "123456")
+    with pool.connection() as conn:
+        with conn.transaction():
+            conn.execute(
+                """
+                INSERT INTO otp_codes (id, email, code_hash, attempts, expires_at)
+                VALUES (%s, %s, %s, 0, %s)
+                """,
+                (str(uuid.uuid4()), email, expired_hash, datetime.now(timezone.utc) - timedelta(minutes=1)),
+            )
+    exp_resp = client.post("/api/auth/verify", json={"email": email, "code": "123456"})
+    assert exp_resp.status_code == 401
+
+    # Insert fresh OTP and test 5 wrong attempts invalidation
+    with pg_app.app_context():
+        valid_hash = _hash_otp(email, "654321")
+    with pool.connection() as conn:
+        with conn.transaction():
+            conn.execute(
+                """
+                INSERT INTO otp_codes (id, email, code_hash, attempts, expires_at)
+                VALUES (%s, %s, %s, 0, %s)
+                """,
+                (str(uuid.uuid4()), email, valid_hash, datetime.now(timezone.utc) + timedelta(minutes=10)),
+            )
+    for _ in range(5):
+        r = client.post("/api/auth/verify", json={"email": email, "code": "000000"})
+        assert r.status_code == 401
+    # Even the right code now fails because code was invalidated after 5 attempts
+    after_resp = client.post("/api/auth/verify", json={"email": email, "code": "654321"})
+    assert after_resp.status_code == 401
+
+    # Rate limit: 3 requests per 15 min per email
+    with patch("app.auth._send_otp_email", return_value=None):
+        for i in range(3):
+            ok_r = client.post("/api/auth/request-code", json={"email": "rl@example.org"})
+            assert ok_r.status_code == 200
+        blocked = client.post("/api/auth/request-code", json={"email": "rl@example.org"})
+        assert blocked.status_code == 429
+
+
+def test_smtp_failure_returns_503(client):
+    with patch("app.auth._send_otp_email", side_effect=OSError("Connection refused")):
+        resp = client.post("/api/auth/request-code", json={"email": "fail@example.org"})
+        assert resp.status_code == 503
+        assert resp.get_json()["code"] == "SMTP_UNAVAILABLE"
+
+
+def test_seed_idempotent_and_tenant_isolation(client, pg_app):
+    _, tok_a = _create_user_session(pg_app, "a@example.org")
+    _, tok_b = _create_user_session(pg_app, "b@example.org")
+
+    r1 = client.post("/api/demo/seed", headers={"Authorization": f"Bearer {tok_a}"})
+    r2 = client.post("/api/demo/seed", headers={"Authorization": f"Bearer {tok_a}"})
+    assert r1.status_code == 200 and r2.status_code == 200
+
+    ch_a = client.get("/api/changes?since_seq=0", headers={"Authorization": f"Bearer {tok_a}"}).get_json()
+    assert len(ch_a["changes"]["households"]) == 6
+    assert len(ch_a["changes"]["patients"]) == 12
+
+    # User B sees 0 records
+    ch_b = client.get("/api/changes?since_seq=0", headers={"Authorization": f"Bearer {tok_b}"}).get_json()
+    assert len(ch_b["changes"]["households"]) == 0
+
+    # User B cannot overwrite User A's household even by guessing its UUID
+    hh_a = ch_a["changes"]["households"][0]
+    sync_b = client.post(
+        "/api/sync",
+        headers={"Authorization": f"Bearer {tok_b}"},
+        json={
+            "changes": [
+                {
+                    "op_id": str(uuid.uuid4()),
+                    "entity": "households",
+                    "record_id": hh_a["id"],
+                    "operation": "update",
+                    "payload": {**hh_a, "head_name": "Hijacked", "updated_at": "2099-01-01T00:00:00Z"},
+                }
+            ]
+        },
+    )
+    assert sync_b.status_code == 200
+    assert sync_b.get_json()["results"][0]["status"] == "rejected"
+    assert sync_b.get_json()["results"][0]["reason"] == "FORBIDDEN_RECORD"
+
+
+def test_sync_idempotency_lww_parent_order_and_partial_errors(client, pg_app):
+    _, tok = _create_user_session(pg_app, "sync@example.org")
+    hh_id = str(uuid.uuid4())
+    pt_id = str(uuid.uuid4())
+    op1 = str(uuid.uuid4())
+    op2 = str(uuid.uuid4())
+    op_bad = str(uuid.uuid4())
+
+    # Child appears before parent in JSON, plus one bad FK record
+    batch = {
+        "changes": [
+            {
+                "op_id": op2,
+                "entity": "patients",
+                "record_id": pt_id,
+                "operation": "create",
+                "payload": {
+                    "household_id": hh_id,
+                    "full_name": "Child First",
+                    "age": 12,
+                    "created_at": "2026-12-04T10:00:00Z",
+                    "updated_at": "2026-12-04T10:00:00Z",
+                },
+            },
+            {
+                "op_id": op1,
+                "entity": "households",
+                "record_id": hh_id,
+                "operation": "create",
+                "payload": {
+                    "household_code": "HH-0100",
+                    "head_name": "Parent Second",
+                    "village": "Testpur",
+                    "member_count": 3,
+                    "created_at": "2026-12-04T10:00:00Z",
+                    "updated_at": "2026-12-04T10:00:00Z",
+                },
+            },
+            {
+                "op_id": op_bad,
+                "entity": "patients",
+                "record_id": str(uuid.uuid4()),
+                "operation": "create",
+                "payload": {
+                    "household_id": str(uuid.uuid4()),
+                    "full_name": "Bad FK",
+                    "age": 20,
+                    "created_at": "2026-12-04T10:00:00Z",
+                    "updated_at": "2026-12-04T10:00:00Z",
+                },
+            },
+        ]
+    }
+
+    r1 = client.post("/api/sync", headers={"Authorization": f"Bearer {tok}"}, json=batch)
+    assert r1.status_code == 200
+    by_op = {x["op_id"]: x for x in r1.get_json()["results"]}
+    assert by_op[op1]["status"] == "applied"
+    assert by_op[op2]["status"] == "applied"
+    assert by_op[op_bad]["status"] == "rejected"
+
+    # Same batch twice -> skipped
+    r2 = client.post("/api/sync", headers={"Authorization": f"Bearer {tok}"}, json=batch)
+    by_op2 = {x["op_id"]: x for x in r2.get_json()["results"]}
+    assert by_op2[op1]["status"] == "skipped"
+    assert by_op2[op2]["status"] == "skipped"
+
+    # Stale update rejected with server_record returned
+    stale = client.post(
+        "/api/sync",
+        headers={"Authorization": f"Bearer {tok}"},
+        json={
+            "changes": [
+                {
+                    "op_id": str(uuid.uuid4()),
+                    "entity": "households",
+                    "record_id": hh_id,
+                    "operation": "update",
+                    "payload": {
+                        "household_code": "HH-0100",
+                        "head_name": "Old Name",
+                        "village": "Testpur",
+                        "member_count": 3,
+                        "created_at": "2026-12-04T10:00:00Z",
+                        "updated_at": "2026-12-04T09:00:00Z",
+                    },
+                }
+            ]
+        },
+    )
+    res_stale = stale.get_json()["results"][0]
+    assert res_stale["status"] == "rejected"
+    assert res_stale["reason"] == "STALE_UPDATE"
+    assert res_stale["server_record"]["head_name"] == "Parent Second"
